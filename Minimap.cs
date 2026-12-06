@@ -198,12 +198,17 @@ internal static class Minimap
         // Its own draw list rather than the one MapSurfaceClip cuts, because that clip belongs to
         // the shapes list and AddImageQuad is not on it. The clip is done here instead, against the
         // surface the map is drawn on - the same rectangle that decided whether a quad was visible.
-        var shapes = ImGuiNET.ImGui.GetBackgroundDrawList();
+        var shapes = ImGui.GetBackgroundDrawList();
 
         shapes.PushClipRect(new Vector2(surface.X, surface.Y),
             new Vector2(surface.X + surface.Width, surface.Y + surface.Height), true);
 
-        shapes.AddImageQuad(texture, a, b, c, d);
+        // Dear ImGui 1.92 and later take an ImTextureRef. One with no texture data and only an id is a user texture
+        // id, which is what Graphics.GetTextureId returns. Built field by field because the constructor's first
+        // parameter is a pointer, which would need an unsafe context.
+        var textureRef = default(ImTextureRef);
+        textureRef.TexID = texture;
+        shapes.AddImageQuad(textureRef, a, b, c, d);
         shapes.PopClipRect();
 
         // **Where the image puts a point against where the map does.** A grid point maps into the image's quad by its

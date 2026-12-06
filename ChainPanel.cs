@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using ExileCore2;
-using ImGuiNET;
 
 namespace AutoExpedition;
 
@@ -121,7 +120,7 @@ internal static class ChainPanel
     /// </summary>
     private static void PastedChain(Planning planning, PlanEnvironment env)
     {
-        ImGui.InputText("Chain to load###aeChainText", ref _pastedChain, 8192);
+        StringInputText.InputText("Chain to load###aeChainText", ref _pastedChain, 8192);
 
         if (!string.Equals(_pastedSpots.Text, _pastedChain, StringComparison.Ordinal))
             _pastedSpots = (_pastedChain, Planning.SpotsOfText(_pastedChain));

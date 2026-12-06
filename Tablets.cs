@@ -212,7 +212,7 @@ internal static partial class Tablets
         // frame. IngameState.UIHoverTooltip was the first source tried: with nothing hovered it still read visible and
         // covered the stash, so no border showed until a tablet was hovered, and with one hovered borders still crossed
         // the tooltip (2026-10-09). The cursor test and the element's own Tooltip are what Ritual Roll Ranges uses.
-        var mouse = ImGuiNET.ImGui.GetMousePos();
+        var mouse = ImGui.GetMousePos();
         var hovered = Seen.FirstOrDefault(t => mouse.X >= t.Rect.Left && mouse.X <= t.Rect.Right &&
                                                mouse.Y >= t.Rect.Top && mouse.Y <= t.Rect.Bottom);
 
@@ -1456,7 +1456,7 @@ internal static partial class Tablets
         b.AppendLine($"  cursor action: \"{CursorAction(gc)}\" - read as {HeldOnCursor(gc)}; item held: {Safe.Read(ItemHeldOnCursor(gc), static e => e.Metadata, null) ?? "none"}");
         b.AppendLine(CursorElement(gc));
 
-        var mouse = ImGuiNET.ImGui.GetMousePos();
+        var mouse = ImGui.GetMousePos();
         var hovered = seen.FirstOrDefault(t => mouse.X >= t.Rect.Left && mouse.X <= t.Rect.Right &&
                                                mouse.Y >= t.Rect.Top && mouse.Y <= t.Rect.Bottom);
         var raw = hovered == null

@@ -1,7 +1,6 @@
 ﻿using ExileCore2;
 using ExileCore2.Shared.Attributes;
 using ExileCore2.Shared.Nodes;
-using ImGuiNET;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -254,7 +253,7 @@ internal static class Catalogue
 
         var search = _search ?? "";
 
-        if (ImGui.InputText("###aeSearch", ref search, 64))
+        if (StringInputText.InputText("###aeSearch", ref search, 64))
             _search = search;
 
         ImGui.SameLine();
@@ -313,7 +312,7 @@ internal static class Catalogue
 
         var id = _addingId ?? "";
 
-        if (ImGui.InputTextWithHint("###aeAddId", "path:Metadata/Monsters/VaalMonsters/Zealots/*", ref id, 256))
+        if (StringInputText.InputTextWithHint("###aeAddId", "path:Metadata/Monsters/VaalMonsters/Zealots/*", ref id, 256))
             _addingId = id;
 
         ImGui.SameLine();
@@ -323,7 +322,7 @@ internal static class Catalogue
 
         var kind = _addingKind ?? "";
 
-        if (ImGui.InputTextWithHint("###aeAddKind", Scan.IgnoredKind, ref kind, 32))
+        if (StringInputText.InputTextWithHint("###aeAddKind", Scan.IgnoredKind, ref kind, 32))
             _addingKind = kind;
 
         ImGui.SameLine();
@@ -2008,7 +2007,7 @@ internal static class Catalogue
 
         ImGui.SetNextItemWidth(-1f);
 
-        var entered = ImGui.InputText($"###{id}", ref said, size,
+        var entered = StringInputText.InputText($"###{id}", ref said, size,
             ImGuiInputTextFlags.EnterReturnsTrue);
 
         if (ImGui.IsItemActive())

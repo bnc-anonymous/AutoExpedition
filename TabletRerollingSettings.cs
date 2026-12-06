@@ -541,9 +541,9 @@ public class TabletTradeSiteSettings
     [JsonIgnore]
     public CustomNode PricingStatusUi { get; set; } = new CustomNode(() =>
     {
-        ImGuiNET.ImGui.TextWrapped($"Trade site: {TabletPricing.Status}, {TabletPricing.Pending} waiting. {TabletPricing.Limits}");
+        ImGui.TextWrapped($"Trade site: {TabletPricing.Status}, {TabletPricing.Pending} waiting. {TabletPricing.Limits}");
 
-        if (ImGuiNET.ImGui.Button("Clear tablet price cache###aeTabletPriceClear"))
+        if (ImGui.Button("Clear tablet price cache###aeTabletPriceClear"))
             TabletPricing.Clear();
     });
 }

@@ -1039,7 +1039,7 @@ internal static partial class Tablets
             // Each of the three by distance from the cursor, the first clicked anywhere in its cell and the other two just
             // inside the edge facing it, as a hand would reach for them: a load starts where the cursor is, not from the
             // top-left or bottom-left as a batch's first does. See ItemClicks.NextItemOf.
-            var mouse = ImGuiNET.ImGui.GetMousePos();
+            var mouse = ImGui.GetMousePos();
             // Each later three planned from the reforge button, where the cursor is when they are loaded, not from the last
             // of the three before. See BatchNext's groupSize.
             var buttonCentre = _reforgeButtonRect.Width > 0f
@@ -1552,7 +1552,7 @@ internal static partial class Tablets
             return true;
         }
 
-        var mouse = ImGuiNET.ImGui.GetMousePos();
+        var mouse = ImGui.GetMousePos();
         var first = _moved == 0;
         TabletOnScreen next;
         Vector2 point;

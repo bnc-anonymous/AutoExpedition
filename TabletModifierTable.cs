@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using ImGuiNET;
 
 namespace AutoExpedition;
 
@@ -43,7 +42,7 @@ internal static class TabletModifierTable
         Selected.RemoveWhere(r => !rows.Contains(r));
 
         ImGui.SetNextItemWidth(-1f);
-        ImGui.InputTextWithHint("###aeTabletModifierSearch", "Search...", ref _search, 128);
+        StringInputText.InputTextWithHint("###aeTabletModifierSearch", "Search...", ref _search, 128);
 
         var visible = rows.Where(r => Matches(r, _search)).ToList();
         var picked = visible.Where(Selected.Contains).ToList();
@@ -163,7 +162,7 @@ internal static class TabletModifierTable
 
             var steps = row.ValueSteps;
 
-            if (ImGui.InputTextWithHint("###steps", "auto", ref steps, 40))
+            if (StringInputText.InputTextWithHint("###steps", "auto", ref steps, 40))
                 row.ValueSteps = steps.Trim();
 
             if (ImGui.IsItemHovered())
@@ -184,7 +183,7 @@ internal static class TabletModifierTable
 
             var stat = row.TradeStat;
 
-            if (ImGui.InputText("###stat", ref stat, 64))
+            if (StringInputText.InputText("###stat", ref stat, 64))
                 row.TradeStat = stat.Trim();
 
             ImGui.TableNextColumn();
@@ -266,7 +265,7 @@ internal static class TabletModifierTable
         Field("Value steps");
         ImGui.SetNextItemWidth(60f);
 
-        if (ImGui.InputTextWithHint("###aeBulkSteps", "auto", ref _bulk.ValueSteps, 40))
+        if (StringInputText.InputTextWithHint("###aeBulkSteps", "auto", ref _bulk.ValueSteps, 40))
             picked.ForEach(r => r.ValueSteps = _bulk.ValueSteps.Trim());
 
         Field("Ignore other mod ranges below");

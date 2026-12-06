@@ -8,7 +8,6 @@ using System.Text.Json;
 using ExileCore2.Shared.Attributes;
 using ExileCore2.Shared.Interfaces;
 using ExileCore2.Shared.Nodes;
-using ImGuiNET;
 using Newtonsoft.Json;
 using System.Collections.Generic;
 using System.Drawing;
@@ -1210,7 +1209,7 @@ internal static class PriceOverrideEditor
         // height, without the spacing between items; with it, every entry added a few pixels of empty box.
         var height = ImGui.GetTextLineHeight() * (Math.Max(3, entries.Length) + 1) + ImGui.GetStyle().FramePadding.Y * 2f;
 
-        if (ImGui.InputTextMultiline("###aeOverrides", ref box, 8192,
+        if (StringInputText.InputTextMultiline("###aeOverrides", ref box, 8192,
                 new System.Numerics.Vector2(ImGui.GetContentRegionAvail().X - 20f, height)))
         {
             var back = box.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -1282,7 +1281,7 @@ internal static class ItemListEditor
         // height, without the spacing between items; with it, every entry added a few pixels of empty box.
         var height = ImGui.GetTextLineHeight() * (Math.Max(3, entries.Length) + 1) + ImGui.GetStyle().FramePadding.Y * 2f;
 
-        if (ImGui.InputTextMultiline(id, ref box, 8192, new System.Numerics.Vector2(ImGui.GetContentRegionAvail().X - 20f, height)))
+        if (StringInputText.InputTextMultiline(id, ref box, 8192, new System.Numerics.Vector2(ImGui.GetContentRegionAvail().X - 20f, height)))
             list.Value = string.Join("\n", box.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
     }
 
@@ -1350,7 +1349,7 @@ internal static class RoleEditor
         ImGui.TextUnformatted("One worker per line: a tearing bias, then opening= and keep-opening=.");
 
         // Roomy on purpose: the buffer is the thing that broke, so it is far larger than any pool needs.
-        if (ImGui.InputTextMultiline("###aeRoles", ref box, 4096,
+        if (StringInputText.InputTextMultiline("###aeRoles", ref box, 4096,
                 new System.Numerics.Vector2(ImGui.GetContentRegionAvail().X - 20f,
                     ImGui.GetTextLineHeight() * 10f)))
         {

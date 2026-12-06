@@ -533,7 +533,7 @@ internal static partial class Tablets
             _otherMerchantTablets = found;
             _otherMerchantReadAt = DateTime.UtcNow;
 
-            var mouse = ImGuiNET.ImGui.GetMousePos();
+            var mouse = ImGui.GetMousePos();
 
             foreach (var tablet in found)
             {

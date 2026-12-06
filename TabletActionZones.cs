@@ -249,7 +249,7 @@ internal static partial class Tablets
     /// <summary>The zone under the cursor, or null.</summary>
     private static ActionZone? ZoneUnderCursor(GameController gc, TabletRerollingSettings settings)
     {
-        var mouse = ImGuiNET.ImGui.GetMousePos();
+        var mouse = ImGui.GetMousePos();
 
         foreach (var (zone, rect) in ActionZones(gc, settings))
         {

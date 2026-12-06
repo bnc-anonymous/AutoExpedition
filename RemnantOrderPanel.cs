@@ -5,7 +5,6 @@ using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 using ExileCore2;
-using ImGuiNET;
 using Graphics = ExileCore2.Graphics;
 
 namespace AutoExpedition;

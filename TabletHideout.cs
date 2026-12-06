@@ -373,7 +373,7 @@ internal static partial class Tablets
     {
         var b = new StringBuilder();
         var stash = Safe.Read(gc, static g => g.IngameState.IngameUi.StashElement, null);
-        var mouse = ImGuiNET.ImGui.GetMousePos();
+        var mouse = ImGui.GetMousePos();
 
         if (stash == null || !Safe.Read(stash, static s => s.IsVisible, false))
             return "  stash elements under the cursor: the stash is closed\n";

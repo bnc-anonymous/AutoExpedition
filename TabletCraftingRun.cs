@@ -191,7 +191,7 @@ internal static partial class Tablets
     /// </summary>
     private static void SendStackBack(GameController gc, IReadOnlyList<(RectangleF Rect, string Name)> stacks)
     {
-        var ((rect, name), point) = StackBatchNext("currency back", stacks, ImGuiNET.ImGui.GetMousePos(), ctrl: true);
+        var ((rect, name), point) = StackBatchNext("currency back", stacks, ImGui.GetMousePos(), ctrl: true);
         var before = InventoryCurrencyHeld(gc).GetValueOrDefault(name);
 
         Send(rect, true, $"the {name} back", () => InventoryCurrencyHeld(gc).GetValueOrDefault(name) < before, point);
@@ -506,7 +506,7 @@ internal static partial class Tablets
                     return;
 
                 // One batch of every stack wanted, so the clicks are planned and drawn ahead together. See StackBatchNext.
-                var ((supplyRect, supplyName), point) = StackBatchNext("currency supply", stacks, ImGuiNET.ImGui.GetMousePos(), ctrl: true);
+                var ((supplyRect, supplyName), point) = StackBatchNext("currency supply", stacks, ImGui.GetMousePos(), ctrl: true);
                 var supplyLine = CraftingCurrencies.First(c => c.BaseName == supplyName).Line;
                 var before = held.GetValueOrDefault(supplyName);
 
@@ -742,7 +742,7 @@ internal static partial class Tablets
                 if (DateTime.UtcNow - _shiftAt < ShiftSettle)
                     return;
 
-                var mouse = ImGuiNET.ImGui.GetMousePos();
+                var mouse = ImGui.GetMousePos();
                 // The first by the batch rule among the stash's tablets, before the inventory's; every later one by
                 // distance from the cursor. See ItemClicks.NextItemOf.
                 var pool = targets.Where(t => t.Where != "inventory").ToList() is { Count: > 0 } stashed ? stashed : targets;
