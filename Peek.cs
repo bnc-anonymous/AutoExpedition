@@ -91,8 +91,9 @@ public static class Peek
             // **The first, not the last.** There are four grids of identical shape - the two static
             // layers and their frame copies - laid out 0x18 apart, and GameHelper2's 0xD0 names the
             // first. Anchoring on the last put the struct base 0x48 too high and read the unknowns as
-            // zero. With the first, the base lands on 0x8D0, which is exactly where GameHelper2's
-            // AreaInstanceOffsets puts TerrainStruct - two independent maps agreeing.
+            // zero. With the first, the base landed on 0x8D0 before the 1.0 client, which is exactly
+            // where GameHelper2's AreaInstanceOffsets put TerrainStruct - two independent maps
+            // agreeing. Offsets.SessionTerrain is the current value.
             anchor = at;
 
             break;
@@ -292,17 +293,15 @@ public static class Peek
     /// <summary>
     /// Resolve the virtual calls the route builder makes, which static analysis cannot follow.
     ///
-    /// **The one wall left in reading the code.** `SetPlacement` hands the route builder at
-    /// `01F5A6B0` a session object, and that function dispatches four times through
-    /// `call qword ptr [rax + 0x1a0]` - slot 52 of the object's vtable. A disassembler cannot say
-    /// where those go, because the target depends on the object's runtime type. Nothing below the
-    /// route builder reads the terrain grid in 71 statically reachable functions, so if the client
-    /// queries terrain at all, it is behind one of these.
+    /// `SetPlacement` hands the route builder a session object, and the route builder dispatches four
+    /// times through slot Offsets.VtableTerrain of the session's vtable. A disassembler cannot say for
+    /// certain where those go, because the target depends on the object's runtime type; statically,
+    /// the vtables that constructors store can only be candidates (see Offsets).
     ///
     /// The chain is walkable because the layout is known: `SetPlacement` passes
-    /// `[[ClientExpedition+0x48] + 0x20f0]`, and ClientExpedition is the object ExileCore2 hands out
-    /// as ExpeditionDetonatorInfo. Read the vtable pointer off it, take slot 0x1a0, and subtract the
-    /// module base to get something that can be looked up in the disassembler.
+    /// `[ClientExpedition + Offsets.ExpeditionOwner] + Offsets.OwnerSession`, and ClientExpedition is the
+    /// object ExileCore2 hands out as ExpeditionDetonatorInfo. Read the vtable pointer off it, take the
+    /// slot, and subtract the module base to get something that can be looked up in the disassembler.
     ///
     /// Read-only. It resolves an address and prints it.
     /// </summary>
@@ -323,8 +322,8 @@ public static class Peek
         b.AppendLine("  resolving the route builder's virtual calls:");
         b.AppendLine("    module base        " + seat.ToString("X"));
         b.AppendLine("    ClientExpedition   " + expedition.ToString("X"));
-        b.AppendLine("    +0x48              " + held.ToString("X"));
-        b.AppendLine("    +0x20f0 (session)  " + session.ToString("X"));
+        b.AppendLine(("    +0x" + Offsets.ExpeditionOwner.ToString("X")).PadRight(23) + held.ToString("X"));
+        b.AppendLine(("    +0x" + Offsets.OwnerSession.ToString("X") + " (session)").PadRight(23) + session.ToString("X"));
         b.AppendLine("    vtable             " + table.ToString("X"));
 
         if (table <= Offsets.Lowest)
@@ -344,8 +343,8 @@ public static class Peek
                          (slot == Offsets.VtableTerrain ? "   <-- the one it calls" : ""));
         }
 
-        // **Offsets.VtableTerrain 0x1A0 is `lea rax, [rcx + 0x8D0]; ret` - it hands back this+0x8D0, and 0x8D0 is
-        // where TerrainStruct sits.** So the route builder asks for the terrain, four times. Worth
+        // **The slot at Offsets.VtableTerrain is `lea rax, [rcx + Offsets.SessionTerrain]; ret`** - it hands back
+        // the TerrainStruct inside the session. So the route builder asks for the terrain, four times. Worth
         // confirming rather than reading off the offset, because the session here is not the same
         // address ExileCore2 calls IngameData, and two objects can share a field offset by accident.
         // A TerrainStruct is recognisable: +0xD0 is a vector whose length is the whole packed grid.
@@ -358,7 +357,7 @@ public static class Peek
 
         b.AppendLine();
         b.AppendLine("  is what it returns a TerrainStruct?");
-        b.AppendLine("    session+0x8D0      " + terrain.ToString("X"));
+        b.AppendLine(("    session+0x" + Offsets.SessionTerrain.ToString("X")).PadRight(23) + terrain.ToString("X"));
         b.AppendLine("    its +0xD0 vector   " + first.ToString("X") + " .. " + last.ToString("X") +
                      (last > first ? "  = " + (last - first).ToString("N0") + " bytes" : ""));
         b.AppendLine("    the grid should be " + ((long)rows * ((cols + 1) / 2)).ToString("N0") +
@@ -368,20 +367,16 @@ public static class Peek
                          ? "YES - the route builder is reading the terrain grid"
                          : "no - it is some other object at that offset"));
 
-        // **The kind the route builder looks for on a tile.** `0x141E7E500` walks a tile's object
-        // list and returns true when one of them contains the point AND its 16-bit id at +0x40 equals
-        // a value the caller passes. Both call sites pass the same global, at rva 0x047159B4, and it
-        // is uninitialised in the file - written at load. So it can only be read here.
-        //
-        // This is the last undecoded input on the placement path: a lookup for one particular kind of
-        // object, by id, at a point. Knowing the number is the first half; the ids actually present on
-        // the tiles around the indicator are printed beside it, so a match is visible on sight.
-        var wanted = Word(gc, seat + Offsets.TagGlobal);
+        // **The kind the route builder looks for on a tile.** The tag test walks a tile's object list and
+        // returns true when one of them contains the point AND its 16-bit id at Offsets.VolumeTag equals
+        // the value the caller passes - Offsets.NoPlacementTag, an immediate in the 1.0 client. The ids
+        // actually present on the tiles around the indicator are printed beside it, so a match is
+        // visible on sight.
+        var wanted = Offsets.NoPlacementTag;
 
         b.AppendLine();
         b.AppendLine("  the kind the route builder searches tiles for:");
-        b.AppendLine("    global at rva " + Offsets.TagGlobal.ToString("X8") + " = " + wanted +
-                     " (0x" + wanted.ToString("X4") + ")");
+        b.AppendLine("    Offsets.NoPlacementTag = " + wanted + " (0x" + wanted.ToString("X4") + ")");
 
         // Walk the tile records around the indicator and collect the ids their objects carry.
         var tiles = Qword(gc, terrain + Offsets.TileArray);
@@ -405,16 +400,16 @@ public static class Peek
                     for (var at = from; at > Offsets.Lowest && at + 16 <= till && at - from < 0x400; at += 16)
                     {
                         // **Follow every level, because the game resolves before reading.** The id
-                        // is not at +0x40 off the entry: `0x141E7E500` takes `[entry]`, then `[+8]`,
-                        // hands that to `0x1417306F0` which goes `[+8]` and `[+0x28]` again, and only
-                        // then reads `word [+0x40]`. Rather than guess which level carries it, walk
-                        // the chain and record the word at each, so the one holding the wanted id
-                        // identifies itself.
+                        // is not at the tag offset off the entry: the tag test takes `[entry]`, then
+                        // `[+8]`, hands that to the resolver which goes `[+8]` and `[+0x28]` again, and
+                        // only then reads the word at Offsets.VolumeTag. Rather than guess which level
+                        // carries it, walk the chain and record the word at each, so the one holding
+                        // the wanted id identifies itself.
                         var step = Qword(gc, at);
 
                         for (var deep = 0; deep < Deep && step > Offsets.Lowest; deep++)
                         {
-                            var id = Word(gc, step + 0x40);
+                            var id = Word(gc, step + Offsets.VolumeTag);
                             var key = deep * 100000 + id;
 
                             kinds[key] = kinds.TryGetValue(key, out var n) ? n + 1 : 1;

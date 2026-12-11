@@ -8,14 +8,14 @@ namespace AutoExpedition;
 /// <summary>
 /// The authored rectangles a dig site marks as `expedition_no_placement`, read from the tile data.
 ///
-/// **This is a term of the placement rule, not a heuristic.** `0x141F5A6B0` - the routine the whole
-/// wire model comes from - tests it twice, on the requested point at `0x141F5A7ED` and on the far
-/// endpoint at `0x141F5AE68`, and a hit is a flat refusal:
+/// **This is a term of the placement rule, not a heuristic.** The route builder - `0x1422FBC00` in the
+/// 1.0 client, the routine the whole wire model comes from - tests it twice, on the requested point at
+/// `0x1422FBCDD` and on the far endpoint at `0x1422FC356`, and a hit is a flat refusal:
 ///
 /// <code>
-/// 0x141F5A7F6   build a one-element polyline holding the requested point
-/// 0x141F5A83E   mov byte ptr [r12 + 0x18], 0      &lt;- validity = false
-/// 0x141F5A849   jmp to the exit
+/// 0x1422FBCE6   build a one-element polyline holding the requested point
+/// 0x1422FBD2E   mov byte ptr [r12 + 0x18], 0      &lt;- validity = false
+/// 0x1422FBD39   jmp to the exit
 /// </code>
 ///
 /// Not a clamp and not a relocation: the wire collapses to a point and the answer is no. That is the
@@ -27,9 +27,9 @@ namespace AutoExpedition;
 /// across such a boundary, because none of them is where the answer lives - the answer is an object
 /// inside the tile, and this is the only thing that reads it.
 ///
-/// The tag is `expedition_no_placement`, 23 characters, hashed by the client's own FNV-1a over utf-16
-/// and folded to 16 bits at `0x141F5A736`. That is 0x970C, which is both what the arithmetic gives
-/// and what the global at rva 0x047159B4 holds at runtime.
+/// The tag is `expedition_no_placement` hashed to 16 bits, 0x970C. The 1.0 client loads it as an
+/// immediate in both tests; earlier clients hashed the string at load into a global. See
+/// Offsets.NoPlacementTag.
 ///
 /// **Read-only, like everything else here.** Nothing in this file writes to the game.
 /// </summary>
@@ -209,7 +209,7 @@ internal sealed class Volumes
                     if (part > Lowest)
                         resolved++;
 
-                    if (part <= Lowest || Word(gc, part + Offsets.VolumeTag + Shift) != Wanted(gc))
+                    if (part <= Lowest || Word(gc, part + Offsets.VolumeTag + Shift) != Offsets.NoPlacementTag)
                         continue;
 
                     var box = Rect(gc, part);
@@ -235,7 +235,7 @@ internal sealed class Volumes
     }
 
     /// <summary>
-    /// `0x141DE9D00`: the rectangle is the component's size centred on its owner's position.
+    /// `0x1420F7900`: the rectangle is the component's size centred on its owner's position.
     ///
     /// The halving truncates toward zero and the two halves are not equal - the near edge takes
     /// `size / 2` and the far edge takes the remainder - so an odd size sits one unit past centre.
@@ -263,10 +263,10 @@ internal sealed class Volumes
     }
 
     /// <summary>
-    /// `0x1417306F0`: the component of a fixed static type, found through the type's own table.
+    /// `0x141997A40`: the component of a fixed static type, found through the type's own table.
     ///
-    /// **The index is per TYPE, so it is looked up once and kept.** That is also why reading `+0x40`
-    /// across every slot of every object could only ever produce noise - the tag lives on one
+    /// **The index is per TYPE, so it is looked up once and kept.** That is also why reading the tag
+    /// offset across every slot of every object could only ever produce noise - the tag lives on one
     /// component type and every other contributes whatever it happens to hold. The map decides which
     /// slot to read, and without it there is nothing to filter the noise with.
     /// </summary>
@@ -297,13 +297,6 @@ internal sealed class Volumes
     }
 
     /// <summary>
-    /// `0x1401600C0`: the open-addressed table that turns the static type key into a slot number.
-    ///
-    /// Entries are sixteen bytes, key then index; the side table holds one eight-byte slot each, a
-    /// tag and an entry number. The tag is `0x100 or (h and 0xFF)` and rises by 0x100 per probe, so
-    /// a slot's tag says both what it holds and how far it has been displaced.
-    /// </summary>
-    /// <summary>
     /// The descriptor key to look the component up by: the one a repair found, or the one baked in.
     ///
     /// Both the read and the dump go through this, or the dump would keep reporting the stale offset failing
@@ -317,18 +310,25 @@ internal sealed class Volumes
     }
 
     /// <summary>
-    /// The first sixteen bytes at an address, as hex.
+    /// The bytes of a component that Sought searches for the tag, as hex: TagWindowBytes from
+    /// TagWindowStart.
     ///
     /// For the case the repair cannot solve: if no slot carries the tag where it is expected, the tag may have
-    /// moved inside the component rather than the component being wrong. Sixteen bytes is enough to find 0x970C
-    /// at a different offset by eye, which is the next thing anybody would want to know.
+    /// moved inside the component rather than the component being wrong, and this is enough to find 0x970C at
+    /// a different offset by eye.
     /// </summary>
-    private static string Peek16(GameController gc, long at)
+    private static string TagWindowHex(GameController gc, long part)
     {
-        var raw = Safe.Read(() => gc.Memory.ReadBytes(at, 16), null);
+        var raw = Safe.Read(() => gc.Memory.ReadBytes(part + TagWindowStart, TagWindowBytes), null);
 
         return raw == null ? "unread" : Convert.ToHexString(raw);
     }
+
+    /// <summary>Where in a component Sought starts looking for the tag: 0x20 before Offsets.VolumeTag.</summary>
+    private const int TagWindowStart = Offsets.VolumeTag - 0x20;
+
+    /// <summary>How many bytes Sought searches: 0x20 either side of Offsets.VolumeTag.</summary>
+    private const int TagWindowBytes = 0x40;
 
     /// <summary>
     /// How far the volume component's fields have moved since the offsets were taken, in bytes.
@@ -350,44 +350,27 @@ internal sealed class Volumes
     /// A short window either side, because a struct that gains or loses a field moves the ones after it by a
     /// few bytes rather than relocating wholesale. Two byte steps, since the tag is a ushort and the client
     /// aligns it.
+    ///
+    /// **A shift is not proof that the other fields moved with it.** The 1.0 client reordered the component
+    /// rather than shifting it: the tag went from +0x40 to +0x48 and the sizes from +0x44 and +0x48 to +0x40 and
+    /// +0x44. With the offsets from before it, the tag reads as a shift of +8, which would read the sizes at
+    /// +0x4C and +0x50, two fields that are neither. So Found accepts a shift only when the shifted fields also
+    /// pass Shaped.
     /// </summary>
     private static long Sought(GameController gc, long part)
     {
-        const int Window = 0x40;
+        var raw = Safe.Read(() => gc.Memory.ReadBytes(part + TagWindowStart, TagWindowBytes), null);
 
-        var wanted = Wanted(gc);
-
-        var raw = Safe.Read(() => gc.Memory.ReadBytes(part, Window), null);
-
-        if (raw == null || raw.Length < Window)
+        if (raw == null || raw.Length < TagWindowBytes)
             return long.MinValue;
 
-        for (var at = 0; at + 1 < Window; at += 2)
+        for (var at = 0; at + 1 < TagWindowBytes; at += 2)
         {
-            if (BitConverter.ToUInt16(raw, at) == wanted)
-                return at - Offsets.VolumeTag;
+            if (BitConverter.ToUInt16(raw, at) == Offsets.NoPlacementTag)
+                return TagWindowStart + at - Offsets.VolumeTag;
         }
 
         return long.MinValue;
-    }
-
-    /// <summary>
-    /// The tag to look for, read from the client rather than taken from the constant.
-    ///
-    /// **The constant is a hash and a patch can change it.** Offsets.NoPlacementTag is 0x970C, the client's own
-    /// FNV-1a over `expedition_no_placement` folded to sixteen bits, and the doc for it says it matches what the
-    /// global holds at runtime "so it is certain two ways". After the 28 September update it stopped matching:
-    /// the hash the client printed changed with it, and the component that should carry the tag held 4FC2 where
-    /// 970C was expected. So the global is the authority and the constant is the fallback.
-    ///
-    /// Nought from the global means the read failed rather than the tag being zero, so the constant stands.
-    /// </summary>
-    private static ushort Wanted(GameController gc)
-    {
-        var start = Safe.Read(gc, static g => g.Memory.AddressOfProcess, 0L);
-        var held = start <= Lowest ? 0 : Word(gc, start + Offsets.TagGlobal);
-
-        return held != 0 ? (ushort)held : Offsets.NoPlacementTag;
     }
 
     /// <summary>Whether the last repair was accepted on shape rather than on the tag, which is weaker.</summary>
@@ -401,15 +384,16 @@ internal sealed class Volumes
     /// than that is not a volume, and a width of nought or less is not one either. What this rejects is a
     /// component holding pointers or flags where the sizes should be, which is what every other component does.
     /// </summary>
-    private static bool Shaped(GameController gc, long part)
+    /// <remarks>The shift is applied to the same fields Rect applies Shift to.</remarks>
+    private static bool Shaped(GameController gc, long part, long shift = 0)
     {
-        var w = Int(gc, part + Offsets.VolumeWide);
-        var h = Int(gc, part + Offsets.VolumeHigh);
+        var w = Int(gc, part + Offsets.VolumeWide + shift);
+        var h = Int(gc, part + Offsets.VolumeHigh + shift);
 
         if (w <= 0 || h <= 0 || w > Sane || h > Sane)
             return false;
 
-        var owner = Hop(gc, part + Offsets.Inner);
+        var owner = Hop(gc, part + Offsets.Inner + shift);
 
         if (owner <= Lowest)
             return false;
@@ -433,9 +417,9 @@ internal sealed class Volumes
     /// component carries the tag.
     ///
     /// **Self-validating, which is the only reason a repair is safe here.** The tag is known independently -
-    /// `expedition_no_placement` hashed by the client's own FNV-1a is 0x970C, and the global at rva 0x047159B4
-    /// holds the same at runtime - so a candidate is accepted only when the component it resolves actually
-    /// carries it. A wrong guess cannot be adopted; it can only fail and leave the offset reported as broken.
+    /// the route builder loads 0x970C as an immediate, see Offsets.NoPlacementTag - so a candidate is accepted
+    /// only when the component it resolves actually carries it, and the fields read beside it make a
+    /// rectangle. A wrong guess cannot be adopted; it can only fail and leave the offset reported as broken.
     /// Guessing an offset with no such check reads whatever happens to lie at the address and treats plausible
     /// rubbish as truth, which is worse than failing, because failing is visible.
     ///
@@ -478,7 +462,7 @@ internal sealed class Volumes
             // short window finds the tag wherever it now sits and says by how much everything shifted.
             var shifted = Sought(gc, part);
 
-            if (shifted != long.MinValue)
+            if (shifted != long.MinValue && Shaped(gc, part, shifted))
             {
                 Repaired = held;
                 Shift = shifted;
@@ -510,6 +494,13 @@ internal sealed class Volumes
         return -1;
     }
 
+    /// <summary>
+    /// `0x1401D37A0`: the open-addressed table that turns the static type key into a slot number.
+    ///
+    /// Entries are sixteen bytes, key then index; the side table holds one eight-byte slot each, a
+    /// tag and an entry number. The tag is `0x100 or (h and 0xFF)` and rises by 0x100 per probe, so
+    /// a slot's tag says both what it holds and how far it has been displaced.
+    /// </summary>
     private static int Slot(GameController gc, long reg, long key)
     {
         if (reg <= Lowest || key <= Lowest)
@@ -523,7 +514,7 @@ internal sealed class Volumes
             return -1;
 
         var slots = Hop(gc, map + Offsets.TableSlots);
-        var many = Qword(gc, map + Offsets.TableRoom);
+        var many = SideTableSlotCount(gc, map);
         var shift = Byte(gc, map + Offsets.TableShift);
 
         if (slots <= Lowest || many <= 0 || many > (long)Sane * Sane)
@@ -551,6 +542,18 @@ internal sealed class Volumes
         }
 
         return -1;
+    }
+
+    /// <summary>
+    /// How many slots the side table holds, from its begin and end pointers, or -1 when they do not read as a
+    /// vector. `0x1401D38A7` computes the count the same way to wrap the probe.
+    /// </summary>
+    private static long SideTableSlotCount(GameController gc, long map)
+    {
+        var first = Hop(gc, map + Offsets.TableSlots);
+        var last = Hop(gc, map + Offsets.TableSlotsLast);
+
+        return first <= Lowest || last < first || (last - first) % 8 != 0 ? -1 : (last - first) / 8;
     }
 
     /// <summary>
@@ -607,13 +610,8 @@ internal sealed class Volumes
         // **The verdict first, because the detail below is unreadable without it.** A reader seeing no
         // rectangles needs to know whether the site has none or the lookup failed. See Said.
         b.AppendLine($"  {Said}");
-        var start = Safe.Read(gc, static g => g.Memory.AddressOfProcess, 0L);
-        var global = start <= Lowest ? 0 : Word(gc, start + Offsets.TagGlobal);
-
-        b.AppendLine($"  tag: the global at rva {Offsets.TagGlobal:X} reads {global:X4}" +
-                     (global == 0 ? " (READ FAILED or moved)" : "") +
-                     $", the constant this shipped with is {Offsets.NoPlacementTag:X4}, hunting " +
-                     $"{Wanted(gc):X4}");
+        b.AppendLine($"  tag: hunting {Offsets.NoPlacementTag:X4} at component+0x{Offsets.VolumeTag:X}, the " +
+                     "constant the route builder loads (Offsets.NoPlacementTag)");
         b.AppendLine($"  module base {Safe.Read(gc, static g => g.Memory.AddressOfProcess, 0L):X}  " +
                      $"type descriptor key {key:X}" +
                      (Repaired > Lowest ? " (REPAIRED - the baked offset no longer resolves)" : ""));
@@ -678,8 +676,8 @@ internal sealed class Volumes
 
                         b.AppendLine($"    type {type:X} reg {reg:X} -> slot {slot}");
                         b.AppendLine($"      entries {Hop(gc, map):X}..{Hop(gc, map + 8):X}  " +
-                                     $"side {Hop(gc, map + Offsets.TableSlots):X}  capacity " +
-                                     $"{Qword(gc, map + Offsets.TableRoom)}  shift {Byte(gc, map + Offsets.TableShift)}");
+                                     $"side {Hop(gc, map + Offsets.TableSlots):X}..{Hop(gc, map + Offsets.TableSlotsLast):X}  " +
+                                     $"slots {SideTableSlotCount(gc, map)}  shift {Byte(gc, map + Offsets.TableShift)}");
 
                         var mixed = Fold(Hash(key));
 
@@ -713,8 +711,8 @@ internal sealed class Volumes
                                          $"  component {tryPart:X}" +
                                          (tryPart > Lowest
                                              ? $"  tag {Word(gc, tryPart + Offsets.VolumeTag):X4}" +
-                                               $" (wanted {Wanted(gc):X4})" +
-                                               $"  first 16 bytes {Peek16(gc, tryPart)}"
+                                               $" (wanted {Offsets.NoPlacementTag:X4})" +
+                                               $"  bytes from +0x{TagWindowStart:X} {TagWindowHex(gc, tryPart)}"
                                              : "  unreachable"));
                         }
                     }
@@ -728,7 +726,7 @@ internal sealed class Volumes
 
                     resolved++;
 
-                    if (Word(gc, part + Offsets.VolumeTag + Shift) == Wanted(gc))
+                    if (Word(gc, part + Offsets.VolumeTag + Shift) == Offsets.NoPlacementTag)
                         tagged++;
                 }
             }
@@ -800,7 +798,7 @@ internal sealed class Volumes
     /// <summary>
     /// FNV-1a over the eight bytes of the key. Plain, with no extra round.
     ///
-    /// **The trailing `imul` at `0x14016016A` is the loop's own last multiply, not another one.**
+    /// **The trailing `imul` at `0x1401D3857` is the loop's own last multiply, not another one.**
     /// The compiler hoists each multiply past the following xor - `h = (h * prime) ^ b` seven times
     /// after seeding with `seed ^ b0` - which leaves one multiply stranded after the final xor and
     /// reads exactly like an extra round. It is not: unrolled that way, the sequence is the ordinary
@@ -870,7 +868,7 @@ internal sealed class Volumes
     private const ulong Mix = 0x9E3779B97F4A7C15UL;
 
     /// <summary>
-    /// The low seven bits of an entry's kind byte that `0x141E7E5CC` searches past. A threshold
+    /// The low seven bits of an entry's kind byte that `0x1421A847C` searches past. A threshold
     /// rather than an offset, so it lives with the routine that tests it.
     /// </summary>
     private const int Volume = 4;

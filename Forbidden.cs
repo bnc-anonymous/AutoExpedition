@@ -12,19 +12,18 @@ namespace AutoExpedition;
 /// The ground the map's author marked as no-placement, drawn.
 ///
 /// **This is the rule that could not be found in any terrain layer, because it is not terrain.** The
-/// client hashes the string `expedition_no_placement` at load - FNV-1a over its utf-16 units, folded
-/// to sixteen bits, giving 0x970C - and stores it in a global. When the placement route is built it
-/// asks, for the point being aimed at, whether that point falls inside an object on the point's TILE
-/// carrying that tag. Those objects are authored volumes: a dig site carries regions its designer
+/// tag is `expedition_no_placement` hashed to sixteen bits, 0x970C (Offsets.NoPlacementTag). When the
+/// placement route is built it asks, for the point being aimed at, whether that point falls inside an
+/// object on the point's TILE carrying that tag. Those objects are authored volumes: a dig site carries regions its designer
 /// marked as forbidden, and no walkability, targeting, height or tile-name layer says anything about
 /// them. That is why every one of those read identically across a frontier the game enforced exactly.
 ///
 /// Read the way the game reads it. For a point, the tile is `x / 23`, `y / 23` indexed into the tile
-/// array at `TerrainStruct+0x28`, 0x38 bytes a record. The tile's own object list is the vector of
-/// 16-byte entries at `TileStructure+0x10`. An object carries its tag at `+0x40`, its size at `+0x44`
-/// and `+0x48`, and its centre through `[[obj+8] + 0x98]` at `+0x444` and `+0x448` - the same pair of
-/// fields the player's position is read from. The test is an axis-aligned box, half-width rounded the
-/// signed way:
+/// array at `TerrainStruct + Offsets.TileArray`, Offsets.TileBytes a record. The tile's own object list
+/// is the vector of 16-byte entries at `TileStructure + Offsets.TileObjectsFirst`. An object carries
+/// its tag at Offsets.VolumeTag, its size at Offsets.VolumeWide and Offsets.VolumeHigh, and its centre
+/// through `[[obj+8] + Offsets.OwnerPlaced]` at Offsets.PlacedX and Offsets.PlacedY. The test is an
+/// axis-aligned box, half-width rounded the signed way:
 ///
 /// <code>
 /// half = size / 2;  inside when  pos - half &lt;= p &lt; pos + (size - half)
@@ -33,7 +32,7 @@ namespace AutoExpedition;
 /// **The entry does not point at the object directly.** The game resolves two further levels before
 /// comparing, through a function that also touches a reference count. Rather than replicate that -
 /// which would mean guessing at a shared-pointer layout - each level of the chain is tried and the one
-/// whose `+0x40` carries the tag is taken. A wrong level simply does not match.
+/// whose word at Offsets.VolumeTag carries the tag is taken. A wrong level simply does not match.
 /// </summary>
 public static class Forbidden
 {
