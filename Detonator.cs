@@ -361,6 +361,9 @@ internal static class Detonator
     /// </summary>
     public static bool Placeable(GameController gc)
     {
+        if (!AreaHasDetonator(gc))
+            return false;
+
         var button = Safe.Read(gc,
             static g => g?.IngameState?.IngameUi?.ExpeditionDetonatorElement?.ToggleExplosivePlacementButton,
             null);
@@ -370,12 +373,32 @@ internal static class Detonator
 
     public static RectangleF ToggleRect(GameController gc)
     {
+        if (!AreaHasDetonator(gc))
+            return default;
+
         var button = Safe.Read(gc,
             static g => g?.IngameState?.IngameUi?.ExpeditionDetonatorElement?.ToggleExplosivePlacementButton,
             null);
 
         return button == null ? default : Safe.Read(button, static b => b.GetClientRectCache, default);
     }
+
+    /// <summary>
+    /// Whether this area has a dig site: a detonator entity has been seen in it, or the detonator panel names one.
+    /// Placeable and ToggleRect ask this before reading the placement button.
+    ///
+    /// **Reading the button where it does not exist fills ExileCore2's message list.** ExileCore2 finds
+    /// ToggleExplosivePlacementButton by a path of child indices under ExpeditionDetonatorElement. In the PoE2 1.0
+    /// client that path does not resolve in the campaign, and every read adds to "Element with index: 1 not found.
+    /// Indices: [0] [1]" - twice a frame, once from Tick and once from Render (Spent's element-path count, dump
+    /// 2026-12-12 11:17:41). Before 1.0 the button resolved in a hideout too, hidden (see Overlay.Status).
+    ///
+    /// Seen in the area rather than nearby, so the button is still read after the detonator has unloaded or gone off -
+    /// the readout anchors to the button's rect then. DetonatorsSeenInArea is cleared on the first lookup after an area
+    /// change, which can be up to 250ms late, so a few reads land in the next area.
+    /// </summary>
+    private static bool AreaHasDetonator(GameController gc) =>
+        DetonatorGridPosition(gc) != Vector2.Zero || DetonatorsSeenInArea.Count > 0;
 
     /// <summary>
     /// Where the explosives already down are, in grid units.

@@ -105,6 +105,11 @@ internal static class Spent
         public double LastTotal;
         public double LastWorst;
         public int LastHits;
+
+        /// <summary>ExileCore2 element-path messages logged while the stage was open. See MissingElementMessages.</summary>
+        public long Missing;
+
+        public long LastMissing;
     }
 
     /// <summary>
@@ -117,10 +122,14 @@ internal static class Spent
         private readonly string _stage;
         private readonly long _from;
         private readonly long _had;
+        private readonly long _missingBefore;
 
         public Timer(string stage)
         {
             _stage = stage;
+
+            // Read before the clock and the allocation count start, so the probe is not part of what it measures.
+            _missingBefore = MissingElementMessages.Total();
             _had = GC.GetAllocatedBytesForCurrentThread();
             _from = Clock.ElapsedTicks;
         }
@@ -136,6 +145,9 @@ internal static class Spent
             // entity and several hundred bytes with it, and the bytes are what named the cause.
             var grew = GC.GetAllocatedBytesForCurrentThread() - _had;
 
+            // Never negative: Refresh can drop a message that has expired, which lowers the total.
+            var missing = Math.Max(0L, MissingElementMessages.Total() - _missingBefore);
+
             lock (Stages)
             {
                 if (!Stages.TryGetValue(_stage, out var tally))
@@ -147,6 +159,7 @@ internal static class Spent
                 tally.Total += took;
                 tally.Bytes += grew;
                 tally.Hits++;
+                tally.Missing += missing;
 
                 if (took >= SlowStageMs && _slowThisFrame.Count < SlowStagesKept)
                     _slowThisFrame.Add((_stage, took));
@@ -435,6 +448,9 @@ internal static class Spent
 
     public static void Frame()
     {
+        // Here because Frame runs between Render and the next Tick, with no stage open. See MissingElementMessages.
+        MissingElementMessages.Refresh();
+
         if (_hostStagesNextWanted)
         {
             _hostStagesNextWanted = false;
@@ -525,7 +541,14 @@ internal static class Spent
                 tally.Total = 0d;
                 tally.Worst = 0d;
                 tally.Hits = 0;
+                tally.LastMissing = tally.Missing;
+                tally.Missing = 0L;
             }
+
+            var missingNow = MissingElementMessages.Total();
+
+            MissingInWindow = Math.Max(0L, missingNow - _missingAtWindowStart);
+            _missingAtWindowStart = missingNow;
 
             var now = (GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2));
 
@@ -578,6 +601,14 @@ internal static class Spent
 
     /// <summary>How many frames the reported window covered, or nought before the first one closed.</summary>
     public static int Framed { get; private set; }
+
+    /// <summary>
+    /// ExileCore2 element-path messages over the reported window, from any code: the stages' figures beside it say how
+    /// many of them this plugin's stages caused. See MissingElementMessages.
+    /// </summary>
+    public static long MissingInWindow { get; private set; }
+
+    private static long _missingAtWindowStart;
 
     /// <summary>
     /// Collections during the reported window, by generation.
@@ -717,8 +748,44 @@ internal static class Spent
                 said.AppendLine($"    {stage,-28} {total / over,8:0.000}ms " +
                                 $"{worst,8:0.000}ms {hits,8:N0} {bytes / over,13:N0}");
             }
+
+            MissingElementsByStage(said, closed, over);
         }
 
         return said.ToString();
+    }
+
+    /// <summary>
+    /// The stages that caused ExileCore2's "Element with index: N not found. Indices: .." messages over the window.
+    ///
+    /// A stage counts the messages of every stage inside it, so the culprit is the most deeply nested stage with a
+    /// count: Tick and Render contain everything, and a count on one of them with none below it means the read is in
+    /// the part of it that has no stage of its own. Tick and Render together falling short of the window's total means
+    /// the rest came from outside this plugin's stages - another plugin, or ExileCore2 itself.
+    /// </summary>
+    private static void MissingElementsByStage(StringBuilder said, bool closed, int over)
+    {
+        var inStages = new List<(string Stage, long Missing)>();
+
+        foreach (var (stage, tally) in Stages)
+        {
+            var missing = closed ? tally.LastMissing : tally.Missing;
+
+            if (missing > 0L)
+                inStages.Add((stage, missing));
+        }
+
+        inStages.Sort((a, b) => b.Missing.CompareTo(a.Missing));
+
+        said.AppendLine();
+        said.AppendLine($"  ExileCore2 element-path messages (\"Element with index: N not found. Indices: ..\"): " +
+                        (closed ? $"{MissingInWindow:N0} over the window, " : "") +
+                        $"{inStages.Count} stage(s) of this plugin caused some; a stage counts those of the stages inside it:");
+
+        foreach (var (stage, missing) in inStages)
+            said.AppendLine($"    {stage,-28} {missing,8:N0}  ({(double)missing / over:0.##} a frame)");
+
+        said.AppendLine("  the messages, with ExileCore2's own repeat counts:");
+        said.AppendLine(MissingElementMessages.Said());
     }
 }
