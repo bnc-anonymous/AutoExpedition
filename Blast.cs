@@ -8,7 +8,7 @@ namespace AutoExpedition;
 ///
 /// **Computed, not read.** `Detonator.ExplosionRadius` is `0x1417350B0` reimplemented - a base of 30
 /// or 37 by the same area flag that makes the reach 90 or 108, scaled by
-/// MapExpeditionExplosionAreaOfEffectPct through a square root and by
+/// MapExpeditionExplosionAreaOfEffectPct through an integer square root and by
 /// MapExpeditionExplosionRadiusPct directly, truncated. Both inputs are map stats, readable from the
 /// moment the area loads.
 ///

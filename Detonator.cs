@@ -1808,6 +1808,13 @@ internal static class Detonator
     /// a +20% radius, and reading it as a radius percentage would overstate the circle by a fifth.
     /// Radius applies directly.
     ///
+    /// **The root is an integer one, as `0x1417350B0` takes it:** the square root of
+    /// (area + 100) * 100, rounded down, over a hundred. At +8% area that is 103 rather than 103.92,
+    /// so a scale of 1.03 and an ordinary blast of 30 (30.9 truncated) rather than 31. A float
+    /// square root gave 31 here, and the Seepage dump of 2026-12-13 19:37:18 (area 8%) disagreed
+    /// twice: the drawn circle read 30, and the game left unlit the two markers the plan credited
+    /// at 30.48 and 31.0 from the blast while lighting one at 28.07.
+    ///
     /// This is what makes the radius portable between maps: the art is the same everywhere and the
     /// modifiers are what differ, so dividing an observed radius by this gives a number that means
     /// something on the next map, and multiplying it back gives this map's answer without the
@@ -1817,7 +1824,25 @@ internal static class Detonator
     {
         var (area, radius) = Modifiers(gc);
 
-        return MathF.Sqrt(MathF.Max(0.01f, 1f + area / 100f)) * MathF.Max(0.01f, 1f + radius / 100f);
+        return MathF.Max(0.01f, AreaRootPercent(area) / 100f) * MathF.Max(0.01f, 1f + radius / 100f);
+    }
+
+    /// <summary>
+    /// The square root of (area + 100) * 100, rounded down - the integer root `0x1417350B0` takes of
+    /// the area of effect percentage. 100 at no modifier, 120 at +44%, 103 at +8%. See ModifierScale.
+    /// </summary>
+    internal static int AreaRootPercent(int areaPct)
+    {
+        var squared = Math.Max(0, (areaPct + 100) * 100);
+        var root = (int)Math.Sqrt(squared);
+
+        while (root > 0 && root * root > squared)
+            root--;
+
+        while ((root + 1) * (root + 1) <= squared)
+            root++;
+
+        return root;
     }
 
     public static (int AreaPct, int RadiusPct) Modifiers(GameController gc)
