@@ -923,8 +923,17 @@ internal static class Dump
                      $"visible {Safe.Read(() => element.IsVisible.ToString(), "?")}, " +
                      $"RemainingExplosives {Safe.Read(() => element.RemainingExplosives, -1)}");
 
-        b.AppendLine($"  RevertExplosiveButton: {DescribeElement(Safe.Read(() => element.RevertExplosiveButton, null))}");
-        b.AppendLine($"  ToggleExplosivePlacementButton: {DescribeElement(Safe.Read(() => element.ToggleExplosivePlacementButton, null))}");
+        // ExileCore2's two named buttons, beside the one the plugin reads. ExileCore2's paths are those of the 0.5 panel
+        // and read null in 1.0; see Detonator.ToggleExplosivePlacementButtonPath.
+        b.AppendLine($"  ExileCore2's RevertExplosiveButton: {DescribeElement(Safe.Read(() => element.RevertExplosiveButton, null))}");
+        b.AppendLine($"  ExileCore2's ToggleExplosivePlacementButton: {DescribeElement(Safe.Read(() => element.ToggleExplosivePlacementButton, null))}");
+        b.AppendLine($"  placement button the plugin reads, at " +
+                     $"[{string.Join(",", Detonator.ToggleExplosivePlacementButtonPath)}]: " +
+                     $"{DescribeElement(Safe.Read(() => Detonator.ToggleExplosivePlacementButton(gc), null))}");
+
+        // The whole panel, so a dump taken at a dig site shows where the buttons are when a client patch moves them.
+        b.AppendLine("  the panel's elements (path, rect, visible, text):");
+        Children(b, element, "", 0);
 
         var info = Safe.Read(() => element.Info, null);
 

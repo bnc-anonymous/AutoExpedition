@@ -364,9 +364,7 @@ internal static class Detonator
         if (!AreaHasDetonator(gc))
             return false;
 
-        var button = Safe.Read(gc,
-            static g => g?.IngameState?.IngameUi?.ExpeditionDetonatorElement?.ToggleExplosivePlacementButton,
-            null);
+        var button = ToggleExplosivePlacementButton(gc);
 
         return button != null && Safe.Read(button, static b => b.IsVisible, false);
     }
@@ -376,22 +374,57 @@ internal static class Detonator
         if (!AreaHasDetonator(gc))
             return default;
 
-        var button = Safe.Read(gc,
-            static g => g?.IngameState?.IngameUi?.ExpeditionDetonatorElement?.ToggleExplosivePlacementButton,
-            null);
+        var button = ToggleExplosivePlacementButton(gc);
 
         return button == null ? default : Safe.Read(button, static b => b.GetClientRectCache, default);
     }
 
     /// <summary>
-    /// Whether this area has a dig site: a detonator entity has been seen in it, or the detonator panel names one.
-    /// Placeable and ToggleRect ask this before reading the placement button.
+    /// Where the explosive placement button sits in the detonator panel: a path of child indices from
+    /// ExpeditionDetonatorElement, counted the way Safe.Kids counts.
     ///
-    /// **Reading the button where it does not exist fills ExileCore2's message list.** ExileCore2 finds
-    /// ToggleExplosivePlacementButton by a path of child indices under ExpeditionDetonatorElement. In the PoE2 1.0
-    /// client that path does not resolve in the campaign, and every read adds to "Element with index: 1 not found.
-    /// Indices: [0] [1]" - twice a frame, once from Tick and once from Render (Spent's element-path count, dump
-    /// 2026-12-12 11:17:41). Before 1.0 the button resolved in a hideout too, hidden (see Overlay.Status).
+    /// **Not the path behind ExileCore2's ExpeditionDetonatorElement.ToggleExplosivePlacementButton, which is
+    /// [0][1].** The PoE2 1.0 client moved the panel's contents one level down, under a new element at [1]. The 0.5
+    /// panel carried "Toggle Explosive Placement [V]" on [0], "Undo Placement [Shift + V]" on [0,0,1] and "Interact
+    /// with Detonator to begin" on [0,3] (dump 2026-11-04 21:32:27). The 1.0 panel carries them on [1,0], [1,0,0,1]
+    /// and [1,0,3] (dump 2026-12-13 21:34:23, from another player at a Grand site with the panel filled in), and
+    /// ExileCore2's path finds nothing there. ExileCore2's RevertExplosiveButton is null for the same reason.
+    ///
+    /// The button is taken to be the 0.5 button's [0,1] under the new element. That rests on the three tooltips
+    /// having moved together: no dump has listed [1,0,1] itself yet. The dump's detonator section prints the
+    /// panel's elements, so one taken at a dig site shows whether the element here is the button.
+    /// </summary>
+    internal static readonly int[] ToggleExplosivePlacementButtonPath = [1, 0, 1];
+
+    /// <summary>
+    /// The explosive placement button, read off the detonator panel at ToggleExplosivePlacementButtonPath, or null
+    /// where the panel has nothing there.
+    ///
+    /// Each step is read directly, so a missing one logs nothing. ExileCore2's own lookup adds to its "Element with
+    /// index: N not found" message every time it fails: twice a frame, once from Tick and once from Render (Spent's
+    /// element-path count, dumps 2026-12-12 11:17:41 in the campaign and 2026-12-13 21:34:23 at a dig site).
+    /// </summary>
+    internal static ExileCore2.PoEMemory.Element ToggleExplosivePlacementButton(GameController gc)
+    {
+        var at = Safe.Read(gc,
+            static g => (ExileCore2.PoEMemory.Element)g?.IngameState?.IngameUi?.ExpeditionDetonatorElement, null);
+
+        foreach (var index in ToggleExplosivePlacementButtonPath)
+        {
+            at = Safe.Kid(at, index);
+
+            if (at == null)
+                return null;
+        }
+
+        return at;
+    }
+
+    /// <summary>
+    /// Whether this area has a dig site: a detonator entity has been seen in it, or the detonator panel names one.
+    /// Placeable and ToggleRect ask this before reading the placement button, so the readout is drawn, and the tool
+    /// taken to be offered, only in an area with a dig site. Before 1.0 the button was there in a hideout too, hidden
+    /// but with a rect (see Overlay.Status); whether the 1.0 panel keeps it in other areas is not known.
     ///
     /// Seen in the area rather than nearby, so the button is still read after the detonator has unloaded or gone off -
     /// the readout anchors to the button's rect then. DetonatorsSeenInArea is cleared on the first lookup after an area
