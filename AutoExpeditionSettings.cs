@@ -6843,4 +6843,20 @@ public class BugsSettings
         "fix it. Off on the last expedition of a map, where there is nothing left to lose.\n" +
         "Marks it once - the must-take/must-avoid key takes the mark off again for good.")]
     public ToggleNode AvoidTetzcatl { get; set; } = new ToggleNode(true);
+
+    /// <summary>
+    /// Aim the placement run at the height the game is reading the cursor at, rather than at the ground.
+    ///
+    /// **The raised cursor bug.** After the player casts some skills the PoE2 1.0 client reads the cursor above the
+    /// ground, and the placement indicator lands below the mouse until a left click puts it back. Arc, from any key,
+    /// is the one seen: 132.8 above the ground, about 110 px below the mouse. Aiming at the ground then misses the planned cell and the run stops with "Placement lands
+    /// wrong". On, the run aims at the cursor height CursorHeight measures. Off, it aims at the ground, as it did
+    /// before 1.0. See CursorHeight.
+    /// </summary>
+    [Menu("Aim at the game's cursor height",
+        "After casting some skills, such as Arc, the game reads the cursor well above the\n" +
+        "ground, so the placement indicator lands below the mouse until you left click. This\n" +
+        "measures the height the game is using and aims the placement run at it.\n" +
+        "Off aims at the ground. Placing by hand: left click once before pressing V.")]
+    public ToggleNode AimAtCursorHeight { get; set; } = new ToggleNode(true);
 }

@@ -4880,7 +4880,11 @@ internal sealed class Placement
                                $"and is at ({cursorPixel.X:0},{cursorPixel.Y:0})px over cell ({cursorCell.X:0},{cursorCell.Y:0}); " +
                                (simulated == null
                                    ? "the pick simulation could not read that pixel"
-                                   : $"the pick simulation reads that pixel as ({simulated.Value.X:0},{simulated.Value.Y:0})"));
+                                   : $"the pick simulation reads that pixel as ({simulated.Value.X:0},{simulated.Value.Y:0})") +
+                               $", aimed at a cursor height {-CursorHeight.GroundOffset:0.#} above the ground" +
+                               (CursorHeight.SwitchedOff
+                                   ? " (Bugs > Aim at the game's cursor height is off)"
+                                   : CursorHeight.HasReading ? "" : " (no reading in this area yet)"));
 
             return;
         }
@@ -5772,6 +5776,12 @@ internal sealed class Placement
     /// and ExileInput2 is given a small rect about it, so where the cursor lands varies inside the safe part.
     /// None kept means the cell cannot be aimed at reliably from this camera, and the run says so before the
     /// placement circle comes up.
+    ///
+    /// **The ground is raised by CursorHeight.GroundOffset, the height the game is reading the cursor at now.** The
+    /// PoE2 1.0 client reads it 132.8 above the ground after the player casts Arc, and the indicator then lands about
+    /// 110 px below a cursor aimed at the ground. Each point is projected at that height, and the pick is simulated
+    /// against it. With no reading in the area, or Bugs > Aim at the game's cursor height off, the offset is 0, the
+    /// ground.
     /// </summary>
     private static (RectangleF Rect, AimVerdict Verdict) AimRect(GameController gc, Camera camera, Vector2 grid)
     {
@@ -5795,6 +5805,7 @@ internal sealed class Placement
         var cellY = (int)MathF.Floor(grid.Y);
         var safe = new List<Vector2>();
         var projected = false;
+        var cursorHeight = CursorHeight.GroundOffset;
 
         for (var i = 0; i < AimSamples; i++)
         for (var j = 0; j < AimSamples; j++)
@@ -5807,7 +5818,7 @@ internal sealed class Placement
             if (float.IsNaN(height))
                 continue;
 
-            var pixel = Safe.Read(() => view.WorldToScreen(new Vector3(point * Detonator.GridToWorld, height)),
+            var pixel = Safe.Read(() => view.WorldToScreen(new Vector3(point * Detonator.GridToWorld, height + cursorHeight)),
                 Vector2.Zero);
 
             if (pixel == Vector2.Zero)
@@ -5815,7 +5826,7 @@ internal sealed class Placement
 
             projected = true;
 
-            if (ReadsAsCell(view, HeightOf, pixel, point, cellX, cellY))
+            if (ReadsAsCell(view, HeightOf, pixel, point, cellX, cellY, cursorHeight))
                 safe.Add(pixel);
         }
 
@@ -5830,10 +5841,11 @@ internal sealed class Placement
 
     /// <summary>
     /// Whether the game reads a pixel as the cell, with the pixel off by AimPixelTolerance each way and, at the
-    /// pixel itself, the ground AimHeightTolerance higher and lower. See AimRect.
+    /// pixel itself, the ground AimHeightTolerance higher and lower. The game picks against the ground raised by
+    /// cursorHeight (see CursorHeight). See AimRect.
     /// </summary>
     private static bool ReadsAsCell(Camera.CameraSnapshot view, Func<int, int, float> heightOf, Vector2 pixel,
-        Vector2 near, int cellX, int cellY)
+        Vector2 near, int cellX, int cellY, float cursorHeight)
     {
         var t = AimPixelTolerance;
         var trials = new (Vector2 Nudge, float Lift)[]
@@ -5844,7 +5856,7 @@ internal sealed class Placement
 
         foreach (var (nudge, lift) in trials)
         {
-            var hit = PickedGrid(view, heightOf, pixel + nudge, near, lift);
+            var hit = PickedGrid(view, heightOf, pixel + nudge, near, cursorHeight, lift);
 
             if (hit == null || (int)MathF.Floor(hit.Value.X) != cellX || (int)MathF.Floor(hit.Value.Y) != cellY)
                 return false;
@@ -5864,20 +5876,21 @@ internal sealed class Placement
     ///
     /// The line of sight through a pixel is the set of world points that project onto it, and it is straight, so
     /// it is fixed by two of them: the ground-plane point projecting onto the pixel is solved at a height above
-    /// the local ground and at one below, and the line between them is followed downwards until it meets
-    /// BlendedHeight (plus lift), then bisected to a fraction of a step. Uses the camera's projection only.
-    /// Up is negative in world height, so the line starts at the more negative end.
+    /// the surface picked against and at one below, and the line between them is followed downwards until it meets
+    /// BlendedHeight raised by cursorHeight (see CursorHeight) and by lift, then bisected to a fraction of a step.
+    /// Uses the camera's projection only. Up is negative in world height, so the line starts at the more negative
+    /// end.
     /// </summary>
     private static Vector2? PickedGrid(Camera.CameraSnapshot view, Func<int, int, float> heightOf, Vector2 pixel,
-        Vector2 near, float lift)
+        Vector2 near, float cursorHeight, float lift)
     {
         var ground = BlendedHeight(heightOf, near);
 
         if (float.IsNaN(ground))
             return null;
 
-        var above = ground - PickSearchHeight;
-        var below = ground + PickSearchHeight;
+        var above = ground + cursorHeight - PickSearchHeight;
+        var below = ground + cursorHeight + PickSearchHeight;
         var start = OnPixel(view, pixel, above, near * Detonator.GridToWorld);
         var end = OnPixel(view, pixel, below, near * Detonator.GridToWorld);
 
@@ -5892,7 +5905,7 @@ internal sealed class Placement
 
             var surface = BlendedHeight(heightOf, grid);
 
-            return float.IsNaN(surface) ? float.NaN : z - (surface + lift);
+            return float.IsNaN(surface) ? float.NaN : z - (surface + cursorHeight + lift);
         }
 
         var was = above;
@@ -5999,6 +6012,59 @@ internal sealed class Placement
     /// <summary>How far a neighbour's height may differ and still be blended in. See BlendedHeight.</summary>
     private const float BlendedHeightStep = 16f;
 
+    /// <summary>How far above and below a starting height SolveCursorHeight searches, in world units.</summary>
+    private const float CursorHeightSearchRange = 600f;
+
+    /// <summary>
+    /// The cursor height: the world height at which the game's cursor ground point projects onto the cursor pixel,
+    /// and how far off the pixel it still lands there in pixels, searched within CursorHeightSearchRange of a
+    /// starting height. (NaN, NaN) when the camera cannot be read.
+    ///
+    /// The game gives its cursor ground point without a height. Raising or lowering that point traces a straight
+    /// line on screen, and the height where the line meets the cursor pixel is the height the game read the cursor
+    /// at. A miss of more than a pixel or two means no height explains the reading. On the 0.5 client the cursor
+    /// height was BlendedHeight to within 0.25 on 99% of 1,601 readings (see BlendedHeight). On the 1.0
+    /// client, dumps on 2026-12-12 and 2026-12-13 put the ground point 112 to 137 px from the cursor pixel at
+    /// BlendedHeight, and one on 2026-12-13 at 0.01 px. The player reported that the far readings follow casting
+    /// Arc. See CursorHeight.
+    /// </summary>
+    internal static (float Height, float MissPx) SolveCursorHeight(Func<Vector3, Vector2> project, Vector2 cursorWorld,
+        Vector2 cursorPixel, float start)
+    {
+        float Miss(float z)
+        {
+            var on = project(new Vector3(cursorWorld, z));
+
+            return on == Vector2.Zero ? float.NaN : Vector2.Distance(on, cursorPixel);
+        }
+
+        // The projected point moves along one line as the height changes, so the distance to the pixel falls
+        // and then rises once: a golden-section search finds its lowest point.
+        var low = start - CursorHeightSearchRange;
+        var high = start + CursorHeightSearchRange;
+        var ratio = (MathF.Sqrt(5f) - 1f) / 2f;
+
+        for (var k = 0; k < 60; k++)
+        {
+            var a = high - ratio * (high - low);
+            var b = low + ratio * (high - low);
+            var missA = Miss(a);
+            var missB = Miss(b);
+
+            if (float.IsNaN(missA) || float.IsNaN(missB))
+                return (float.NaN, float.NaN);
+
+            if (missA < missB)
+                high = b;
+            else
+                low = a;
+        }
+
+        var height = (low + high) / 2f;
+
+        return (height, Miss(height));
+    }
+
     /// <summary>The height map's value for one cell, or NaN when unreadable.</summary>
     private static float HeightOfCell(IngameData data, int x, int y) =>
         Safe.Read(() => data.ToWorldWithTerrainHeight(new Vector2(x, y)).Z, float.NaN);
@@ -6015,7 +6081,7 @@ internal sealed class Placement
         if (view == null || data == null)
             return null;
 
-        var hit = PickedGrid(view, (x, y) => HeightOfCell(data, x, y), pixel, near, 0f);
+        var hit = PickedGrid(view, (x, y) => HeightOfCell(data, x, y), pixel, near, CursorHeight.GroundOffset, 0f);
 
         return hit == null ? null : new Vector2(MathF.Floor(hit.Value.X), MathF.Floor(hit.Value.Y));
     }

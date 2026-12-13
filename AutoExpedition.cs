@@ -2339,6 +2339,10 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
         using (Spent.On("Landed.Observe"))
             Landed.Here.Observe(GameController, _ground, _blocking, _planning.Env, _planning.Searching);
 
+        // The height the game reads the cursor at, which the placement run aims at. See CursorHeight.
+        using (Spent.On("CursorHeight.Observe"))
+            CursorHeight.Observe(GameController, Settings.Bugs.AimAtCursorHeight.Value);
+
         // Measured before drawing, so the circle shown is this frame's best answer rather than the
         // previous one's. The game is answering the planner's question for free whenever the
         // indicator is down; all this does is write the answer down.

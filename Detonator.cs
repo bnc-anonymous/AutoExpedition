@@ -390,9 +390,9 @@ internal static class Detonator
     /// and [1,0,3] (dump 2026-12-13 21:34:23, from another player at a Grand site with the panel filled in), and
     /// ExileCore2's path finds nothing there. ExileCore2's RevertExplosiveButton is null for the same reason.
     ///
-    /// The button is taken to be the 0.5 button's [0,1] under the new element. That rests on the three tooltips
-    /// having moved together: no dump has listed [1,0,1] itself yet. The dump's detonator section prints the
-    /// panel's elements, so one taken at a dig site shows whether the element here is the button.
+    /// The button is the 0.5 button's [0,1] under the new element. The dumps 2026-12-13 17:59:57 and 18:00:03,
+    /// taken at a dig site in placement mode, list [1,0,1] as visible with no children and the same rect as [1,0],
+    /// the element showing the "Toggle Explosive Placement [V]" tooltip.
     /// </summary>
     internal static readonly int[] ToggleExplosivePlacementButtonPath = [1, 0, 1];
 

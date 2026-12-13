@@ -1000,6 +1000,29 @@ internal static class Dump
             b.AppendLine($"  aim height at the cursor: blended {blended:0.##} (the cell's own {stepped:0.##}); the game's " +
                          $"cursor point at that height is {System.Numerics.Vector2.Distance(projected, cursorPixel):0.##}px " +
                          $"from the cursor pixel ({cursorPixel.X:0},{cursorPixel.Y:0})");
+
+            // **The cursor height the game picked, solved rather than assumed.** Set against the
+            // blended ground and against the player's own height, so a cursor height that follows the ground and one that
+            // follows the player can be told apart over several dumps. Up is negative. See
+            // Placement.SolveCursorHeight.
+            var (pickHeight, pickMiss) = Safe.Read(() => Placement.SolveCursorHeight(projectionCamera.WorldToScreen,
+                cursorWorld, cursorPixel, float.IsNaN(blended) ? 0f : blended), (float.NaN, float.NaN));
+            var playerHeight = Safe.Read(() => gc.Player.Pos.Z, float.NaN);
+            var playerGround = Safe.Read(() => Placement.BlendedHeight(ingameData,
+                new System.Numerics.Vector2(gc.Player.GridPos.X, gc.Player.GridPos.Y)), float.NaN);
+
+            b.AppendLine(float.IsNaN(pickHeight)
+                ? "  cursor height the game picked: the camera could not be read"
+                : $"  cursor height the game picked: {pickHeight:0.#}, {-(pickHeight - blended):0.#} above the " +
+                  $"blended ground, {pickMiss:0.##}px off the cursor pixel there; the player's height {playerHeight:0.#}, " +
+                  $"the ground under the player {playerGround:0.#}" +
+                  (MathF.Abs(pickHeight - blended) > 2f ? "  <- NOT THE GROUND" : ""));
+            b.AppendLine($"  the placement run aims at a cursor height {-CursorHeight.GroundOffset:0.#} above the ground" +
+                         (CursorHeight.SwitchedOff
+                             ? " - Bugs > Aim at the game's cursor height is off"
+                             : CursorHeight.HasReading
+                                 ? ", from the newest still-cursor reading"
+                                 : " - no reading in this area yet, so the ground"));
         }
 
         b.AppendLine(pointed != default
