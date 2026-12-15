@@ -129,7 +129,7 @@ internal sealed class Valuation
     /// <summary>Whether NinjaPricer answered, so the UI can say why everything is worth nothing.</summary>
     public bool Priced { get; private set; }
 
-    /// <summary>When the recipe prices were last built from NinjaPricer. See AutoExpedition.Told.</summary>
+    /// <summary>When the recipe prices were last built from NinjaPricer. See AutoExpedition.WarnWhenPricesMissing.</summary>
     public DateTime PricesBuiltAt { get; private set; }
 
     /// <summary>
@@ -421,6 +421,7 @@ internal sealed class Valuation
         _divine = liveDivine > 0d ? liveDivine : stored.Divine;
         DivineInExalts = _divine;
         _chaos = liveChaos > 0d ? liveChaos : stored.Chaos;
+        ChaosInExalts = _chaos;
         _vaal = liveVaal > 0d ? liveVaal : stored.Vaal;
 
         // Each live rate replaces its stored one; a missing one keeps what was stored.
@@ -445,6 +446,23 @@ internal sealed class Valuation
     /// by UseRates, read by the solver threads. See Weighing.ExaltsPerPoint.
     /// </summary>
     public static double DivineInExalts { get; set; }
+
+    /// <summary>The chaos price in exalts, live or as last stored; 0 before any is read. Set by UseRates.</summary>
+    public static double ChaosInExalts { get; set; }
+
+    /// <summary>
+    /// How many exalts one of a currency is worth, at the rates UseRates set: "Exalted" is 1, "Divine" and "Chaos"
+    /// their rates, and 0 for a rate not read yet or a currency it does not know. Unlike PerExalt, which gives 1 for an
+    /// unknown rate so a figure still shows, this gives 0, so a price setting with no rate counts for nothing rather
+    /// than for the same number of exalts. Static because the solver threads read it. See PriceSetting.
+    /// </summary>
+    public static double ExaltsPerCurrency(string currency) => currency switch
+    {
+        PriceSetting.Exalted => 1d,
+        PriceSetting.Divine => Math.Max(0d, DivineInExalts),
+        PriceSetting.Chaos => Math.Max(0d, ChaosInExalts),
+        _ => 0d,
+    };
 
     /// <summary>Where the last rates read are stored. See UseRates.</summary>
     private static string RatesFile => Path.Combine(Kept.Home, "last_rates.tsv");

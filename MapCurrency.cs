@@ -116,11 +116,12 @@ internal static class MapCurrency
         if (!settings.Display.ScoreArea.DrawCurrency)
             return;
 
-        var chaos = Autoloot.Valuation is { } valuation && valuation.Converts("Chaos") ? valuation.PerExalt("Chaos") : 0d;
-        var leastExalts = settings.Display.ScoreArea.CurrencyAtLeastChaos.Value * chaos;
+        var least = settings.Display.ScoreArea.CurrencyWorthAtLeast;
+        var leastExalts = least.Exalts;
 
-        // Without a chaos rate the least cannot be worked out, and an item decided now could be decided wrongly.
-        if (chaos <= 0d)
+        // Without a rate for its currency the least cannot be worked out, and an item decided now could be decided
+        // wrongly.
+        if (!least.Priced)
             return;
 
         // Valued only once NinjaPricer has its prices: a valuing at entry before then reads the inventory as worth
@@ -211,30 +212,35 @@ internal static class MapCurrency
     }
 
     /// <summary>
-    /// The score area's line, "Currency: 4.5d", with what the player picked up and did not where notPickedUp asks -
-    /// "Currency: 3.3d/4.5d (-1.2d)", picked up over dropped - once the inventory has been valued; null without a divine
-    /// rate. Neither is shown below 0, which currency spent, or the inventory gaining more than was counted dropping,
-    /// would give, and not picked up is not shown at all while it rounds to 0.
+    /// The score area's line in the Price in currency, "Currency: 4.5d", with what the player picked up and did not where
+    /// notPickedUp asks - "Currency: 3.3d/4.5d (-1.2d)", picked up over dropped - once the inventory has been valued;
+    /// null without a rate for that currency. Divines to one decimal place, chaos and exalts whole. Neither is shown
+    /// below 0, which currency spent, or the inventory gaining more than was counted dropping, would give, and not
+    /// picked up is not shown at all while it rounds to 0.
     /// </summary>
-    internal static string Line(bool notPickedUp)
+    internal static string Line(string currency, bool notPickedUp)
     {
-        var divine = Valuation.DivineInExalts;
+        var rate = Valuation.ExaltsPerCurrency(currency);
 
-        if (divine <= 0d)
+        if (rate <= 0d)
             return null;
 
         var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var places = currency == PriceSetting.Divine ? 1 : 0;
+        var suffix = Valuation.Suffix(currency);
+
+        string Shown(double exalts) => Math.Round(exalts / rate, places).ToString(places == 1 ? "0.#" : "0", invariant) + suffix;
 
         if (!notPickedUp || PickedUpExalts is not { } picked)
-            return string.Create(invariant, $"Currency: {Exalts / divine:0.#}d");
+            return "Currency: " + Shown(Exalts);
 
-        var line = string.Create(invariant, $"Currency: {Math.Max(0d, picked) / divine:0.#}d/{Exalts / divine:0.#}d");
+        var line = $"Currency: {Shown(Math.Max(0d, picked))}/{Shown(Exalts)}";
 
-        // Left off while it would read "(-0d)": nothing missed yet, or less than shows at one decimal place.
-        var missed = Math.Round(Math.Max(0d, Exalts - picked) / divine, 1);
+        // Left off while it would read "(-0d)": nothing missed yet, or less than shows at the places shown.
+        var missed = Math.Round(Math.Max(0d, Exalts - picked) / rate, places);
 
         return missed > 0d
-            ? line + string.Create(invariant, $" (-{missed:0.#}d)")
+            ? line + $" (-{Shown(Math.Max(0d, Exalts - picked))})"
             : line;
     }
 

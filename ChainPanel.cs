@@ -413,8 +413,9 @@ internal static class ChainPanel
                (settings == null
                    ? "settings not read"
                    : $"DivinesPerThousandPoints={settings.Rewards.DivinesPerThousandPoints.Value}; " +
-                     $"RewardsCountAboveDivines={settings.Rewards.RewardsCountAboveDivines.Value}; " +
-                     $"MustTakeAboveDivines={settings.Rewards.MustTakeAboveDivines.Value}; DivineInExalts={Valuation.DivineInExalts:0.#}; " +
+                     $"CountRewardsAbove={settings.Rewards.CountRewardsAbove.Said}; " +
+                     $"MustTakeRewardsAtLeast={settings.Rewards.MustTakeRewardsAtLeast.Said}; DivineInExalts={Valuation.DivineInExalts:0.#}; " +
+                     $"ChaosInExalts={Valuation.ChaosInExalts:0.###}; " +
                      $"ExaltsPerPoint={Weighing.ExaltsPerPoint(settings):0.####}; MapMonsterIncreases={settings.Debug.MapMonsterIncreases.Value}; " +
                      $"PartySize={settings.Rewards.PartySize.Value}; PlayersCounted={Weighing.PlayersCounted(settings)}; " +
                      $"PartyLootFactor={Weighing.PartyLootFactor(settings):0.##}");

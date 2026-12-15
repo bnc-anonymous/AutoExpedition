@@ -58,10 +58,10 @@ internal static class Weighing
     internal static float Money(double exalts, AutoExpeditionSettings settings)
     {
         var rate = ExaltsPerPoint(settings);
-        var above = Safe.Read(() => settings.Rewards.RewardsCountAboveDivines.Value, 0f) * (float)Valuation.DivineInExalts;
+        var above = (float)Safe.Read(() => settings.Rewards.CountRewardsAbove.Exalts, 0d);
 
         // Only the part above the line counts, so the choice is made on runes until a reward is well clear of it, and
-        // a reward just over it is not worth more than one just under. See RewardSettings.RewardsCountAboveDivines.
+        // a reward just over it is not worth more than one just under. See RewardSettings.CountRewardsAbove.
         if (rate <= 0f || exalts <= above)
             return 0f;
 

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using ExileCore2.Shared.Attributes;
 using ExileCore2.Shared.Interfaces;
@@ -50,7 +51,7 @@ namespace AutoExpedition;
 internal static class Migrated
 {
     /// <summary>Raise this and add a case below whenever a shipped value must reach saved files.</summary>
-    public const int Current = 36;
+    public const int Current = 37;
 
     /// <summary>
     /// The weights whose number the plan actually took from the settings file, and the table row
@@ -152,6 +153,11 @@ internal static class Migrated
         var was = settings.ConfigVersion;
         var said = new List<string>();
 
+        // The reward line threshold, LineAbove until step 37 made it the price setting LineToRewardsAbove. Steps 7 and
+        // 19 moved and raised it; they act on this copy, which step 37 carries over in the saved Price in, the unit it
+        // was read in. 600 was its built-in value. See PriceSettingsCarried.
+        var lineAbove = new RangeNode<float>(SavedNumberAt(saved, "Display.Remnants.Rewards.LineAbove") ?? 600f, 0f, 5000f);
+
         // **34 - the tablet settings went into the Prices, Automation, Trade site and Crafting by hand sections**, and
         // the price thresholds were renamed: Reforging bench limit and Bad price became one Reforge under, Good and
         // Excellent price became Low tier under and Mid tier under, their colours the tiers' colours, Low value price
@@ -229,7 +235,7 @@ internal static class Migrated
             var rewards = settings?.Display?.Remnants?.Rewards;
 
             said.AddRange(CopiedFromPath(saved, "Display.Remnants.Lines.LineAbove",
-                rewards?.LineAbove, "the reward line threshold"));
+                lineAbove, "the reward line threshold"));
             said.AddRange(CopiedFromPath(saved, "Display.Remnants.Lines.LineWithin",
                 rewards?.LineWithin, "the reward line range"));
             said.AddRange(CopiedFromPath(saved, "Display.Remnants.Lines.LineColour",
@@ -355,7 +361,7 @@ internal static class Migrated
                 said.Add("replaced the manual price overrides, still at the old default, with the new list");
             }
 
-            if (settings?.Display?.Remnants?.Rewards?.LineAbove is { } lineAbove && Math.Abs(lineAbove.Value - 400f) < 0.01f)
+            if (Math.Abs(lineAbove.Value - 400f) < 0.01f)
             {
                 lineAbove.Value = 600f;
                 said.Add("raised the reward line threshold from the old default 400 to 600 exalts");
@@ -445,12 +451,20 @@ internal static class Migrated
         if (was < 35 && settings?.Automation?.Autoloot is { } looted && ChoresIntoActionKeyList(saved, looted) is { Length: > 0 } listed)
             said.Add(listed);
 
-        // **36 - the point worth and both reward thresholds in divines.** Read from the file, as the exalt settings are
-        // gone, and converted at 715.3 exalts to the divine, NinjaPricer's price the day this changed (2026-10-16), so
-        // nothing chooses differently until the divine moves. A file from before step 19 still at an old default gets
-        // that step's new one first. See RewardSettings.DivinesPerThousandPoints.
+        // **36 - the point worth in divines.** Read from the file, as the exalt setting is gone, and converted at 715.3
+        // exalts to the divine, NinjaPricer's price the day this changed (2026-10-16), so nothing chose differently until
+        // the divine moved. A file from before step 19 still at an old default gets that step's new one first. Step 36
+        // also put the two reward thresholds in divines; step 37 now reads them from the file in whichever unit it holds
+        // them. See RewardSettings.DivinesPerThousandPoints.
         if (was < 36 && settings?.Rewards is { } rewards36)
             said.AddRange(RewardsInDivines(saved, rewards36, was));
+
+        // **37 - every price threshold a PriceSetting, in the Price in currency.** Each is carried over from the file in
+        // the currency it was saved in, so nothing chooses differently: PriceSetting.FollowPriceIn converts them to
+        // Price in at the first rates read. A saved Price in of Exalted, the old default, becomes Chaos, the new one.
+        // See PriceSettingsCarried.
+        if (was < 37 && settings != null)
+            said.AddRange(PriceSettingsCarried(saved, settings, was, lineAbove));
 
         settings.ConfigVersion = Current;
 
@@ -461,9 +475,9 @@ internal static class Migrated
     private const float DivineInExaltsAtStep36 = 715.3f;
 
     /// <summary>
-    /// Step 36: Rewards.PointWorth (exalts per point), IgnoreRewardsBelow and MustTakeAbove (exalts) as saved, set as
-    /// DivinesPerThousandPoints, RewardsCountAboveDivines and MustTakeAboveDivines at DivineInExaltsAtStep36. One the
-    /// file does not hold keeps the new default.
+    /// Step 36: Rewards.PointWorth (exalts per point) as saved, set as DivinesPerThousandPoints at
+    /// DivineInExaltsAtStep36. A file that does not hold it keeps the new default. IgnoreRewardsBelow and MustTakeAbove,
+    /// which step 36 also converted, are read by step 37 instead. See PriceSettingsCarried.
     /// </summary>
     internal static IEnumerable<string> RewardsInDivines(string saved, RewardSettings rewards, int was)
     {
@@ -494,20 +508,6 @@ internal static class Migrated
                 said.Add($"point worth {worth} exalts as {rewards.DivinesPerThousandPoints.Value} divines per 1,000 points");
             }
 
-            if (Saved("IgnoreRewardsBelow") is { } below)
-            {
-                rewards.RewardsCountAboveDivines.Value = MathF.Round(below / DivineInExaltsAtStep36, 3);
-                said.Add($"ignore rewards below {below} exalts as count rewards only above {rewards.RewardsCountAboveDivines.Value} divines");
-            }
-
-            if (Saved("MustTakeAbove") is { } mustTake)
-            {
-                if (was < 19 && Math.Abs(mustTake - 400f) < 0.01f)
-                    mustTake = 2000f;
-
-                rewards.MustTakeAboveDivines.Value = MathF.Round(mustTake / DivineInExaltsAtStep36, 3);
-                said.Add($"must take above {mustTake} exalts as {rewards.MustTakeAboveDivines.Value} divines");
-            }
         }
         catch (Exception)
         {
@@ -516,6 +516,116 @@ internal static class Migrated
 
         return said;
     }
+
+    /// <summary>
+    /// Step 37: the price thresholds, as saved, set as PriceSettings in the currency each was saved in.
+    ///
+    /// | saved as | unit | now |
+    /// | --- | --- | --- |
+    /// | Rewards.RewardsCountAboveDivines, or before step 36 Rewards.IgnoreRewardsBelow | divines, exalts | Rewards.CountRewardsAbove |
+    /// | Rewards.MustTakeAboveDivines, or before step 36 Rewards.MustTakeAbove | divines, exalts | Rewards.MustTakeRewardsAtLeast |
+    /// | Display.Remnants.Rewards.LineAbove, after steps 7 and 19 | the saved Price in | Display.Remnants.Rewards.LineToRewardsAbove |
+    /// | Display.ScoreArea.CurrencyAtLeastChaos | chaos | Display.ScoreArea.CurrencyWorthAtLeast |
+    /// | Automation.Autoloot.SameLinePriorityThresholdDivines | divines | Automation.Autoloot.SameLinePriorityThreshold |
+    ///
+    /// One the file does not hold keeps the new default, in chaos. Before step 19 a must take still at the old default
+    /// 400 exalts is taken as that step's 2000, as step 36 took it. Then a Price in of Exalted, the old default, is
+    /// set to Chaos. lineAbove is the reward line threshold after steps 7 and 19; without it, as the offline harness
+    /// calls this, the file's LineAbove or its built-in 600.
+    /// </summary>
+    internal static IEnumerable<string> PriceSettingsCarried(string saved, AutoExpeditionSettings settings, int was,
+        RangeNode<float> lineAbove = null)
+    {
+        var said = new List<string>();
+
+        if (string.IsNullOrEmpty(saved) || !File.Exists(saved))
+            return said;
+
+        lineAbove ??= new RangeNode<float>(SavedNumberAt(saved, "Display.Remnants.Rewards.LineAbove") ?? 600f, 0f, 5000f);
+
+        void Carried(PriceSetting price, float? amount, string currency, string what)
+        {
+            if (price == null || amount is not { } value)
+                return;
+
+            price.Amount.Value = value;
+            price.Currency.Value = currency;
+            said.Add($"{what} carried over as {price.Said}");
+        }
+
+        var rewards = settings.Rewards;
+
+        if (SavedNumberAt(saved, "Rewards.RewardsCountAboveDivines") is { } countAbove)
+            Carried(rewards?.CountRewardsAbove, countAbove, PriceSetting.Divine, "count rewards only above");
+        else if (was < 36)
+            Carried(rewards?.CountRewardsAbove, SavedNumberAt(saved, "Rewards.IgnoreRewardsBelow"), PriceSetting.Exalted,
+                "count rewards only above");
+
+        if (SavedNumberAt(saved, "Rewards.MustTakeAboveDivines") is { } mustTake)
+            Carried(rewards?.MustTakeRewardsAtLeast, mustTake, PriceSetting.Divine, "must take");
+        else if (was < 36 && SavedNumberAt(saved, "Rewards.MustTakeAbove") is { } mustTakeExalts)
+            Carried(rewards?.MustTakeRewardsAtLeast,
+                was < 19 && Math.Abs(mustTakeExalts - 400f) < 0.01f ? 2000f : mustTakeExalts, PriceSetting.Exalted, "must take");
+
+        // Read in the Price in unit by number alone, whatever its label said. Exalted was Price in's default.
+        var savedPriceIn = SavedTextAt(saved, "Display.Prices.PriceIn") is { } unit && PriceSetting.Currencies.Contains(unit)
+            ? unit
+            : PriceSetting.Exalted;
+
+        Carried(settings.Display?.Remnants?.Rewards?.LineToRewardsAbove, lineAbove.Value, savedPriceIn, "the reward line threshold");
+        Carried(settings.Display?.ScoreArea?.CurrencyWorthAtLeast, SavedNumberAt(saved, "Display.ScoreArea.CurrencyAtLeastChaos"),
+            PriceSetting.Chaos, "currency worth at least");
+        Carried(settings.Automation?.Autoloot?.SameLinePriorityThreshold,
+            SavedNumberAt(saved, "Automation.Autoloot.SameLinePriorityThresholdDivines"), PriceSetting.Divine,
+            "the same-line priority threshold");
+
+        if (settings.Display?.Prices?.PriceIn is { Value: PriceSetting.Exalted } priceIn)
+        {
+            priceIn.Value = PriceSetting.Chaos;
+            said.Add("Price in moved from Exalted, the old default, to Chaos");
+        }
+
+        return said;
+    }
+
+    /// <summary>
+    /// The Value of the node at a dotted path in the saved file - "Rewards.MustTakeAboveDivines" - or null where the file
+    /// or the path is not there. See CopiedFromPath, which reads the same way.
+    /// </summary>
+    private static JsonElement? SavedValueAt(string saved, string path)
+    {
+        if (string.IsNullOrEmpty(saved) || !File.Exists(saved))
+            return null;
+
+        try
+        {
+            using var file = JsonDocument.Parse(File.ReadAllText(saved));
+
+            var at = file.RootElement;
+
+            foreach (var step in path.Split('.'))
+            {
+                if (at.ValueKind != JsonValueKind.Object || !at.TryGetProperty(step, out var next))
+                    return null;
+
+                at = next;
+            }
+
+            return (at.ValueKind == JsonValueKind.Object && at.TryGetProperty("Value", out var held) ? held : at).Clone();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static float? SavedNumberAt(string saved, string path) =>
+        SavedValueAt(saved, path) is { ValueKind: JsonValueKind.Number } number && number.TryGetDouble(out var value)
+            ? (float)value
+            : null;
+
+    private static string SavedTextAt(string saved, string path) =>
+        SavedValueAt(saved, path) is { ValueKind: JsonValueKind.String } text ? text.GetString() : null;
 
     /// <summary>
     /// Step 34's renames: a saved name to the name it has now. Bad price is not carried: it and the reforging limit
@@ -3289,22 +3399,29 @@ public class AutolootSettings
     public ToggleNode MoveCursorAheadDuringWalks { get; set; } = new ToggleNode(true);
 
     /// <summary>
-    /// With a party member in the area, how far apart in divines the prices of two jobs on one list line must be for the
-    /// dearer to go first; closer than that, the one nearer the cursor goes first in pickup reach, and the shorter walk
-    /// out of it. Measured from the dearest left at each look. Converted at the divine price in use; with none read yet,
-    /// price alone decides. Both runs. Chosen. See Autoloot.BestInLootOrder.
+    /// With a party member in the area, how far apart in price two jobs on one list line must be for the dearer to go
+    /// first; closer than that, the one nearer the cursor goes first in pickup reach, and the shorter walk out of it.
+    /// Measured from the dearest left at each look. In the Price in currency, converted at NinjaPricer's rate for it;
+    /// with none read yet, price alone decides. Both runs. 6.5 chaos is chosen: the earlier 0.25 divines at 152 exalts
+    /// to the divine and 5.934 to the chaos, the stored rates on 2026-12-15. See Autoloot.BestInLootOrder.
     /// </summary>
-    [Menu("Same-line priority threshold (divines)",
-        "How close in price, in divines, items matched by the same list line must be\n" +
+    [IgnoreMenu]
+    public PriceSetting SameLinePriorityThreshold { get; set; } = new PriceSetting(6.5f, 150f);
+
+    [JsonIgnore]
+    public CustomNode SameLinePriorityThresholdUi { get; set; } = new CustomNode(() => PriceSetting.Draw(
+        "Same-line priority threshold",
+        "How close in price items matched by the same list line must be\n" +
         "to be taken nearest first rather than dearest first.\n\n" +
         "With a party member in the area, items on one list line are taken in\n" +
         "reach first, then out of reach. Within each, the dearest goes first,\n" +
-        "and items priced within this many divines of it go nearest first:\n" +
+        "and items priced within this much of it go nearest first:\n" +
         "to the cursor in reach, to the character out of reach.\n\n" +
-        "At 0.25, items in reach at 2, 1.5, 1.4, 1.3 and 1 divine go 2 first,\n" +
-        "then 1.5, 1.4 and 1.3 nearest the cursor first, then 1.\n\n" +
-        "For both Autoloot and Instant Autoloot. 0 takes them strictly by price.")]
-    public RangeNode<float> SameLinePriorityThresholdDivines { get; set; } = new RangeNode<float>(0.25f, 0f, 5f);
+        "At 5 chaos, items in reach at 40, 30, 28, 26 and 20 chaos go 40 first,\n" +
+        "then 30, 28 and 26 nearest the cursor first, then 20.\n\n" +
+        "In the Price in currency (Display > Prices).\n" +
+        "For both Autoloot and Instant Autoloot. 0 takes them strictly by price.",
+        s => s.Automation.Autoloot.SameLinePriorityThreshold));
 
     /// <summary>
     /// How often the ground labels are read when nothing has arrived or gone. A read builds every label afresh, about
@@ -4289,18 +4406,26 @@ public class ScoreAreaSettings
 
     /// <summary>
     /// The score area's last line, "Currency: 4.5d": the currency that has dropped in the map since entering it, in
-    /// divines. See MapCurrency.
+    /// the Price in currency. See MapCurrency.
     /// </summary>
     [Menu("Draw currency in score area",
-        "The currency that has dropped in this map since entering it, in divines,\n" +
+        "The currency that has dropped in this map since entering it, in the Price in currency,\n" +
         "written last in the score area. Counts loot from before the expedition too,\n" +
         "and both sites of an ordinary map. A trip to the hideout keeps it.")]
     public ToggleNode DrawCurrency { get; set; } = new ToggleNode(true);
 
-    /// <summary>The least one item of a stack must be worth, in chaos, for the stack to count. See DrawCurrency.</summary>
-    [Menu("Currency worth at least (chaos)",
-        "A stack counts when one of it is worth at least this, by NinjaPricer.")]
-    public RangeNode<float> CurrencyAtLeastChaos { get; set; } = new RangeNode<float>(1f, 0f, 100f);
+    /// <summary>
+    /// The least one item of a stack must be worth, in the Price in currency, for the stack to count; nothing is counted
+    /// while its currency's rate is unknown. 1 chaos, chosen. See DrawCurrency.
+    /// </summary>
+    [IgnoreMenu]
+    public PriceSetting CurrencyWorthAtLeast { get; set; } = new PriceSetting(1f, 100f);
+
+    [JsonIgnore]
+    public CustomNode CurrencyWorthAtLeastUi { get; set; } = new CustomNode(() => PriceSetting.Draw("Currency worth at least",
+        "A stack counts when one of it is worth at least this, by NinjaPricer.\n" +
+        "In the Price in currency (Display > Prices).",
+        s => s.Display.ScoreArea.CurrencyWorthAtLeast));
 
     /// <summary>
     /// Adds what the player picked up and did not to the Currency line, "Currency: 3.3d/4.5d (-1.2d)": picked up is what
@@ -4590,18 +4715,28 @@ public class RemnantRewardSettings
     public ColorNode RewardColour { get; set; } = new ColorNode(Color.FromArgb(255, 190, 120, 255));
 
     /// <summary>
-    /// Draws a line towards any remnant worth more than this, in the unit chosen above.
+    /// Draws a line towards any remnant whose best reward is worth more than this, in the Price in currency. Zero, or
+    /// no rate read for its currency, draws none.
     ///
     /// Gated on value because a line to every remnant is five lines across the screen saying
     /// nothing - the ones worth pointing at are the ones you would walk out of your way for, which
-    /// is a number rather than a category. Zero draws none.
+    /// is a number rather than a category.
     ///
     /// The case it earns its keep in is a remnant OFF screen: the line clamps to the edge and
     /// points the way, with the price at the end of it, because that is the one place none of the
     /// other drawing can say anything at all.
+    ///
+    /// It was LineAbove, labelled in exalts but read in the Price in unit by number alone. 100 chaos is chosen: the
+    /// earlier 600 exalts at 5.934 exalts to the chaos, the stored rate on 2026-12-15.
     /// </summary>
-    [Menu("Draw a line to rewards above (exalts)")]
-    public RangeNode<float> LineAbove { get; set; } = new RangeNode<float>(600f, 0f, 5000f);
+    [IgnoreMenu]
+    public PriceSetting LineToRewardsAbove { get; set; } = new PriceSetting(100f, 1000f);
+
+    [JsonIgnore]
+    public CustomNode LineToRewardsAboveUi { get; set; } = new CustomNode(() => PriceSetting.Draw("Draw a line to rewards above",
+        "Draws a line towards a remnant whose best reward is worth more than this.\n" +
+        "In the Price in currency (Display > Prices). 0 draws none.",
+        s => s.Display.Remnants.Rewards.LineToRewardsAbove));
 
     /// <summary>
     /// How far away a remnant may be and still get a line, in grid units. Zero means any distance.
@@ -5064,15 +5199,38 @@ public class UnscoutedDisplaySettings
 }
 
 /// <summary>
-/// The unit prices are shown in, and how many decimals each gets.
+/// The currency prices are shown in and price settings are set in, and how many decimals each gets.
 ///
-/// Display only. Every threshold inside the plugin is in exalts whatever this says, because a
-/// display setting must never change what the plugin decides. See RerollSettings.
+/// Every price setting is a PriceSetting, and PriceSetting.FollowPriceIn converts it to Price in at the rates of the
+/// moment, so changing Price in changes nothing the plugin decides. Chaos by default: an exalt is the smallest of the
+/// three, and chaos is what most players price in. Divines per 1,000 points stays in divines (see
+/// RewardSettings.DivinesPerThousandPoints), the price overrides in exalts, and the tablet settings in the chaos and
+/// divines tablets trade in.
 /// </summary>
 public class PriceDisplaySettings
 {
-    [Menu("Price in")]
-    public ListNode PriceIn { get; set; } = new ListNode { Value = "Exalted" };
+    [Menu("Price in",
+        "The currency prices are shown in, and the one price settings are set in.\n" +
+        "Changing it converts every price setting at NinjaPricer's current rates,\n" +
+        "so nothing is decided differently at the moment you change it.")]
+    public ListNode PriceIn { get; set; } = new ListNode { Value = PriceSetting.Chaos };
+
+    /// <summary>Says which price settings still wait for a rate to be converted to Price in. See PriceSetting.FollowPriceIn.</summary>
+    [JsonIgnore]
+    public CustomNode PriceInWaitingUi { get; set; } = new CustomNode(() =>
+    {
+        if (Dump.Settings is not { } settings)
+            return;
+
+        var waiting = PriceSetting.AllIn(settings)
+            .Where(p => p.Price.Currency.Value != settings.Display.Prices.PriceIn.Value)
+            .Select(p => p.Price.Said)
+            .ToList();
+
+        if (waiting.Count > 0)
+            ImGui.TextUnformatted($"Waiting for NinjaPricer's rates to convert {waiting.Count} price setting(s): " +
+                                  string.Join(", ", waiting));
+    });
 
     [Menu("Exalt decimals")]
     public RangeNode<int> ExaltedDecimals { get; set; } = new RangeNode<int>(0, 0, 4);
@@ -5088,12 +5246,11 @@ public class PriceDisplaySettings
 /// The price at which a remnant stops being worth rerolling, and the price at which the chain has
 /// to go and get it.
 ///
-/// **Every price here is in exalts, whatever the readout is set to.** These used to follow the
-/// display unit so that a number typed in a box meant what the price beside it on screen meant.
-/// That reads well for one setting and badly for a tab: switching the readout to Divine silently
-/// multiplied every threshold on it by about two hundred, and "a roll costs 10" went from a fair
-/// price to one no remnant could ever justify. A display setting must not change what the plugin
-/// decides, which is the same rule Exalts per weight point already followed alone.
+/// **The price thresholds are in the Price in currency** (Display > Prices), each a PriceSetting. Changing Price in
+/// converts them at the rates of the moment, so it changes nothing the plugin decides. They once followed the display
+/// unit by number alone: switching the readout to Divine multiplied every threshold by about two hundred, and "a roll
+/// costs 10" went from a fair price to one no remnant could ever justify. Divines per 1,000 points stays in divines;
+/// it says why.
 ///
 /// Zero switches a threshold off rather than making everything qualify.
 ///
@@ -5165,7 +5322,8 @@ public class RewardSettings
     /// (2026-10-16). The 0.67 was chosen by whether the rewards it picked looked right, not measured. See
     /// Weighing.ExaltsPerPoint.
     /// </summary>
-    [Menu("Divines per 1,000 points")]
+    [Menu("Divines per 1,000 points",
+        "Not recommended to change; estimated from juiced endgame play in 0.5.5.")]
     public RangeNode<float> DivinesPerThousandPoints { get; set; } = new RangeNode<float>(0.9f, 0f, 7f);
 
     /// <summary>
@@ -5174,11 +5332,20 @@ public class RewardSettings
     ///
     /// The part above rather than the whole once over: with the whole, a reward a little over the line counted in full
     /// and one a little under counted nothing - a 451 exalt reward was charged against a roll at 451 where a 399 one
-    /// would have been free, and the advice turned on 52 exalts. In divines, the price converted by NinjaPricer's
-    /// divine price. 0.5 is chosen, not measured; nought counts every reward in full.
+    /// would have been free, and the advice turned on 52 exalts. In the Price in currency, converted by NinjaPricer's
+    /// rate for it; with no rate read, every reward counts in full. 13 chaos is chosen, not measured: the earlier 0.5
+    /// divines at 152 exalts to the divine and 5.934 to the chaos, the stored rates on 2026-12-15. Nought counts every
+    /// reward in full.
     /// </summary>
-    [Menu("Count rewards only above (divines)")]
-    public RangeNode<float> RewardsCountAboveDivines { get; set; } = new RangeNode<float>(0.5f, 0f, 3f);
+    [IgnoreMenu]
+    public PriceSetting CountRewardsAbove { get; set; } = new PriceSetting(13f, 100f);
+
+    [JsonIgnore]
+    public CustomNode CountRewardsAboveUi { get; set; } = new CustomNode(() => PriceSetting.Draw("Count rewards only above",
+        "A remnant reward counts for the part of its price above this,\n" +
+        "so small rewards count for nothing and the choice is made on runes.\n" +
+        "In the Price in currency (Display > Prices). 0 counts every reward in full.",
+        s => s.Rewards.CountRewardsAbove));
 
     /// <summary>
     /// How many players the plan counts as sharing the map, for weighing remnant rewards against monster loot. Monster
@@ -5222,11 +5389,20 @@ public class RewardSettings
     /// does not mark it again on the next sweep. Marking something the plugin proposed and then
     /// having it reinstated is the behaviour that makes an automatic setting feel like an argument.
     ///
-    /// In divines, the reward's price converted by NinjaPricer's divine price, and nothing is marked without one; 2.5 by
-    /// default, chosen. Nought switches it off, and the key still works.
+    /// In the Price in currency, converted by NinjaPricer's rate for it, and nothing is marked without one. 65 chaos by
+    /// default, chosen: the earlier 2.5 divines at the rates CountRewardsAbove gives. Nought switches it off, and the
+    /// key still works.
     /// </summary>
-    [Menu("Automatically set Must Take on rewards >= (divines)")]
-    public RangeNode<float> MustTakeAboveDivines { get; set; } = new RangeNode<float>(2.5f, 0f, 10f);
+    [IgnoreMenu]
+    public PriceSetting MustTakeRewardsAtLeast { get; set; } = new PriceSetting(65f, 300f);
+
+    [JsonIgnore]
+    public CustomNode MustTakeRewardsAtLeastUi { get; set; } = new CustomNode(() => PriceSetting.Draw(
+        "Automatically set Must Take on rewards >=",
+        "Marks a remnant Must Take once, as the key would, when its best reward\n" +
+        "is worth at least this. Your key presses on it win after that.\n" +
+        "In the Price in currency (Display > Prices). 0 switches it off.",
+        s => s.Rewards.MustTakeRewardsAtLeast));
 
     /// <summary>
     /// How far from the chain a remnant may sit and still be advised on, in reaches.

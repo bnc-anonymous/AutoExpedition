@@ -1110,7 +1110,7 @@ internal static partial class Autoloot
     ///
     /// Price came before the walk in the action key run, one candidate against the next: with a party member in the area
     /// it walked to a 10ex item past others of the same line worth 2 to 5ex within reach (the player's account; the dump
-    /// of 2026-10-19 13:39:43 reads top first, party in area True). See AutolootSettings.SameLinePriorityThresholdDivines.
+    /// of 2026-10-19 13:39:43 reads top first, party in area True). See AutolootSettings.SameLinePriorityThreshold.
     /// </summary>
     internal static int BestInLootOrder(IReadOnlyList<LootOrderFacts> candidates, bool topFirst, double bandExalts)
     {
@@ -1171,9 +1171,9 @@ internal static partial class Autoloot
         return false;
     }
 
-    /// <summary>The price band of the loot order in exalts: Same-line priority threshold at the divine price in use, 0 before one is read. See BestInLootOrder.</summary>
+    /// <summary>The price band of the loot order in exalts: Same-line priority threshold at the rate of its currency, 0 before one is read. See BestInLootOrder.</summary>
     internal static double LootOrderBandExalts(AutoExpeditionSettings settings) =>
-        settings.Automation.Autoloot.SameLinePriorityThresholdDivines.Value * Math.Max(0d, Valuation.DivineInExalts);
+        settings.Automation.Autoloot.SameLinePriorityThreshold.Exalts;
 
     /// <summary>The cursor's position on screen, or the screen's corner when it cannot be read. See BestInLootOrder.</summary>
     internal static Vector2 CursorOnScreen(GameController gc) =>

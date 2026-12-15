@@ -265,7 +265,7 @@ internal sealed class Insisted
     }
 
     /// <summary>
-    /// Marks the rich remnants must take, once each. See RewardSettings.MustTakeAboveDivines.
+    /// Marks the rich remnants must take, once each. See RewardSettings.MustTakeRewardsAtLeast.
     ///
     /// **The threshold and the key now write to the same place, which is the whole change.** The
     /// plan used to hold two sorts of requirement - the markers somebody pointed at, and a live
@@ -282,9 +282,9 @@ internal sealed class Insisted
     /// </summary>
     public void Automatic(Scan scan, AutoExpeditionSettings settings, Valuation valuation)
     {
-        // In exalts, through the divine price; with none read yet, nothing is marked, since a threshold of nought would
-        // mark every remnant with a reward.
-        var above = Safe.Read(() => settings.Rewards.MustTakeAboveDivines.Value, 0f) * Valuation.DivineInExalts;
+        // In exalts, through the rate of the setting's currency; with none read yet, nothing is marked, since a
+        // threshold of nought would mark every remnant with a reward.
+        var above = Safe.Read(() => settings.Rewards.MustTakeRewardsAtLeast.Exalts, 0d);
 
         if (above <= 0d || scan?.Targets == null)
             return;

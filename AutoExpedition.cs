@@ -173,22 +173,6 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
     private Placement _placement;
     private Valuation _valuation;
 
-    /// <summary>What was last said about the prices, so a state is announced once. See Told.</summary>
-    private string _priceless;
-
-    /// <summary>
-    /// Says out loud when the reward prices cannot be trusted, and again when they come back.
-    ///
-    /// **Silence is the dangerous state here.** NinjaPricer answering with nothing leaves every
-    /// recipe at zero, so the solver ranks rewards arbitrarily and every readout carries on looking
-    /// exactly as it does when the prices are good. Caught in game with four of three hundred and
-    /// twenty two recipes priced, and nothing anywhere said so.
-    ///
-    /// On the transition only. The condition is true on every frame it holds, and a log line a frame
-    /// is not a warning, it is a wall - the player stops reading it and the next real one is lost in
-    /// it. The recovery is announced for the same reason: a warning that never retracts teaches
-    /// people to ignore warnings.
-    /// </summary>
     /// <summary>What has already been said about a bogus banner, so it is said once. See Banners.</summary>
     private int _warned;
 
@@ -361,8 +345,14 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
     /// <summary>
     /// Says so at the cursor, for PricesMissingWarningSeconds, and in the log when NinjaPricer has no live prices
     /// (Valuation.LivePricesMissing) in a map, and in the log when they return, taking the cursor warning down. Once until they return, and only once
-    /// prices have been built PriceWarningAfter from loading, as Told waits: NinjaPricer starts with none and may load
-    /// its saved copy at once.
+    /// prices have been built PriceWarningAfter from loading: NinjaPricer starts with none and may load its saved copy
+    /// at once.
+    ///
+    /// The one price warning in the log. A second said "Failed to fetch prices from NinjaPricer" whenever fewer than a
+    /// quarter of the reward recipes carried a price, and it fired on entering a map after nearly every start (logs
+    /// 2026-12-12 to 2026-12-15): NinjaPricer had its prices two seconds after loading, but the game's recipe table read
+    /// as one recipe until a later area change. That condition is still drawn under each remnant while it holds; see
+    /// Overlay's remnant drawing and Valuation.Unpriced.
     ///
     /// Not in a hideout or town, or with no area read, where nothing drops for a loot list to miss. NinjaPricer downloads
     /// every category before it answers any price, which after a restart took 8 minutes (see Valuation.LivePricesMissing),
@@ -456,46 +446,12 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
             "on screen and is quietly worse.", 30f);
     }
 
-    private void Told()
-    {
-        var doubt = Safe.Read(() => _valuation?.Unpriced(), null);
-
-        if (doubt == _priceless)
-            return;
-
-        // **Not until prices built PriceWarningAfter the plugin loaded say there are none.** NinjaPricer loads its prices on a
-        // background task from Initialise, and downloads every category from poe.ninja first when its saved copy is older
-        // than its reload period (15 minutes by default); its bridge answers 0 for everything until that finishes (its
-        // DataDownloader.StartDataReload, read 2026-10-11). The prices are built every 5s, so it is the first build after
-        // the wait that counts, not the wait alone.
-        if (doubt is { Length: > 0 } && Safe.Read(() => _valuation.PricesBuiltAt, DateTime.MinValue) < _loadedAt + PriceWarningAfter)
-            return;
-
-        // Rewards are only priced at a site, in a map. Before entering one after loading, this said "0 of 1 recipes carry
-        // a price" while NinjaPricer had had its prices for 23s, and "reward prices have arrived" at the next area change
-        // (log 2026-10-27 22:44:24 and 22:44:36), so the recipe table read there was the incomplete part.
-        if (doubt is { Length: > 0 } && IsOutsideMaps())
-            return;
-
-        if (doubt is { Length: > 0 })
-        {
-            // The counts go here rather than on the remnant: this is the line with room to read
-            // them, and they are what tells a slow fetch apart from a dead one. See Priceless.
-            DebugWindow.LogError(
-                $"[AutoExpedition] {doubt} - {Safe.Read(() => _valuation?.Priceless(), "?")}. " +
-                "Rewards are unranked and the plan means nothing until they arrive.", 10f);
-        }
-        else if (_priceless is { Length: > 0 })
-            DebugWindow.LogMsg("[AutoExpedition] reward prices have arrived", 5f);
-
-        _priceless = doubt;
-    }
     private string _status = "";
 
-    /// <summary>When Initialise ran. See Told.</summary>
+    /// <summary>When Initialise ran. See WarnWhenPricesMissing.</summary>
     private DateTime _loadedAt = DateTime.UtcNow;
 
-    /// <summary>How long after loading the prices may be missing before Told says so.</summary>
+    /// <summary>How long after loading the prices may be missing before WarnWhenPricesMissing says so.</summary>
     private static readonly TimeSpan PriceWarningAfter = TimeSpan.FromSeconds(20);
 
     public override bool Initialise()
@@ -617,7 +573,7 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
 
         // ListNode choices are not serialised, so they have to be supplied on every start or the
         // dropdown comes up empty with a saved value it cannot show.
-        Settings.Display.Prices.PriceIn.SetListValues(new List<string> { "Exalted", "Divine", "Chaos" });
+        Settings.Display.Prices.PriceIn.SetListValues(new List<string>(PriceSetting.Currencies));
         Settings.TabletRerolling.TradeSite.PriceFrom.SetListValues(TabletRerollingSettings.PriceMethods.Select(x => x.Name).ToList());
         // One search to choose.
         Settings.Solver.Advanced.Strategy.SetListValues(new List<string> { SolverSettings.DestroyRepair });
@@ -881,6 +837,10 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
         // Read at most once a second, for the solver threads to weigh rewards by. See Weighing.ExaltsPerPoint.
         Autoloot.PartyInArea(GameController);
 
+        // Price settings not in the Price in currency are converted once the rates for both are known. See PriceSetting.
+        using (Spent.On("PriceSetting.FollowPriceIn"))
+            PriceSetting.FollowPriceIn(Settings);
+
         // **The head and the tail, bracketed rather than picked apart.** Between them they are the
         // 0.31ms of Tick that no stage accounted for, and neither is one thing: the head clears
         // caches and answers the settings window's buttons, the tail polls eight hotkeys and
@@ -1105,8 +1065,6 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
         using (Spent.On("Tick/Scan.Lone"))
             _scan.SettleLoneRemnants(entity => _valuation?.ChosenName(entity) ?? "");
 
-        using (Spent.On("Tick/Told"))
-            Told();
         using (Spent.On("Tick/Offsets"))
             Offsets();
 

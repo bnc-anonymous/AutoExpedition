@@ -2489,7 +2489,12 @@ internal static class Dump
         b.AppendLine($"    rewards weighed for {Weighing.PlayersCounted(Settings)} player(s) (Party size {Settings.Rewards.PartySize.Value}): " +
                      $"monster loot x{Weighing.PartyLootFactor(Settings):0.##}, a point worth {Weighing.ExaltsPerPoint(Settings):0.###}ex " +
                      $"at {Valuation.DivineInExalts:0.#}ex to the divine ({Valuation.RatesSaid}); rewards count above " +
-                     $"{Settings.Rewards.RewardsCountAboveDivines.Value * Valuation.DivineInExalts:0}ex");
+                     $"{Settings.Rewards.CountRewardsAbove.Said} ({Settings.Rewards.CountRewardsAbove.Exalts:0}ex)");
+        b.AppendLine($"    price settings, Price in {Settings.Display.Prices.PriceIn.Value}, at {Valuation.ChaosInExalts:0.###}ex to the chaos: " +
+                     string.Join(", ", PriceSetting.AllIn(Settings).Select(p =>
+                         $"{p.Path.TrimStart('.')} {p.Price.Said}" +
+                         (p.Price.Priced ? $" ({p.Price.Exalts:0.#}ex)" : " (NO RATE - counts as 0)") +
+                         (p.Price.Currency.Value != Settings.Display.Prices.PriceIn.Value ? " WAITING TO CONVERT" : ""))));
         b.AppendLine($"    mode {Rolling.Mode(Settings)}" +
                      // Nothing walked is not progress to report, and the STALLED warning below is
                      // about the bound and the walk disagreeing - not about a pass that had nothing
@@ -3340,7 +3345,7 @@ internal static class Dump
                      $"at a kick, restart if no progress for {Settings?.Solver.Advanced.DestroyAndRepair.StallRestartMs.Value ?? -1}ms (0 = off), " +
                      $"opening choices {Settings?.Solver.Advanced.DestroyAndRepair.OpeningChoices.Value ?? -1}, " +
                      $"random draw {Planning.Draws}, " +
-                     $"must take above {Settings?.Rewards.MustTakeAboveDivines.Value ?? -1f:0.##} divines, " +
+                     $"must take at {Settings?.Rewards.MustTakeRewardsAtLeast.Said ?? "none"}, " +
                      (Settings?.Solver.Advanced.DestroyAndRepair.RoundsPerWorker.Value is > 0 and var budget
                          ? $"MEASURING: {budget} rounds per worker rather than the clock, "
                          : "") +
