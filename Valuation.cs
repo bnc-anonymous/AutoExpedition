@@ -280,6 +280,17 @@ internal sealed class Valuation
         return (priced, prices.Count);
     }
 
+    /// <summary>
+    /// Builds the price table, and reads the currency rates with it, when the last build is 5s old or more, as any read of
+    /// the table does. Called on every tick from AutoExpedition.Tick. The plugin's old price warning read the table on
+    /// every tick; once it was removed the rates went unread away from a dig site. A session of two minutes with
+    /// NinjaPricer's prices loaded and no area change (log 2026-12-15 19:53 to 19:55) ended with a price setting still
+    /// waiting to be converted. While the rates are unread, PriceSetting.FollowPriceIn waits, a price setting in chaos or
+    /// divines reads 0 exalts, a MIN line priced in chaos or divines matches nothing, and PricesBuiltAt, which the
+    /// NinjaPricer warning waits on, does not move.
+    /// </summary>
+    public void BuildPricesWhenDue() => _ = _prices.Value;
+
     private Dictionary<Expedition2Recipe, double> BuildPrices()
     {
         PricesBuiltAt = DateTime.UtcNow;

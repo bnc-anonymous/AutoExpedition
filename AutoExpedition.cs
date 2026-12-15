@@ -396,6 +396,31 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
 
     private const string PricesMissingWord = "AutoExpedition: NinjaPricer has no prices.\nLoot lists with MIN match nothing.";
 
+    /// <summary>
+    /// Says at the cursor, for PriceInMovedSeconds, that settings step 37 moved Price in from Exalted to Chaos, and where
+    /// to change it back (Migrated.PriceSettingsCarried). The step cannot tell a player who chose exalts from one left at
+    /// the old default, because the settings file holds the value either way. Said once, at the first tick in the game
+    /// with the game window in front: a plugin loaded at the login screen or a loading screen would otherwise show it
+    /// where nobody sees it. The log line written by the same load says it too, and is all there is with Cursor warnings
+    /// off.
+    /// </summary>
+    private void SayPriceInMoved()
+    {
+        if (!_priceInMovedUnsaid ||
+            !Safe.Read(() => GameController.InGame && !GameController.IsLoading && GameController.Window.IsForeground(), false))
+            return;
+
+        _priceInMovedUnsaid = false;
+        CursorWarning.Show(PriceInMovedWord, PriceInMovedSeconds);
+    }
+
+    /// <summary>Whether this load moved Price in from Exalted to Chaos and the cursor has not said so yet. See SayPriceInMoved.</summary>
+    private bool _priceInMovedUnsaid;
+
+    private const string PriceInMovedWord = "AutoExpedition: default prices are now in chaos (was exalts)\nYou can change it back in Display > Prices > Price in. (10s)";
+
+    private const int PriceInMovedSeconds = 10;
+
     private const string InputMissingWord = "AutoExpedition: Automation is enabled\nbut ExileInput2 was not found.";
 
     private const int InputMissingWarningSeconds = 30;
@@ -506,7 +531,13 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
         // place that knows the host's layout is the plugin, which is the only thing that does.
         var saved = Path.Combine(ConfigDirectory, "..", "global", "AutoExpedition_settings.json");
 
+        // Read before the settings are carried forward, to tell whether step 37 moved Price in. See SayPriceInMoved.
+        var priceInSaved = Safe.Read(() => Settings.Display.Prices.PriceIn.Value, "");
+
         var settled = Migrated.Apply(Settings, saved);
+
+        _priceInMovedUnsaid = priceInSaved == PriceSetting.Exalted &&
+                              Safe.Read(() => Settings.Display.Prices.PriceIn.Value, "") == PriceSetting.Chaos;
 
         // The Automation tab's copy of the checkbox reads whatever settings the plugin holds as it is drawn. See
         // AutomationSettings.EnableTabletAutomationUi.
@@ -1065,6 +1096,11 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
         using (Spent.On("Tick/Scan.Lone"))
             _scan.SettleLoneRemnants(entity => _valuation?.ChosenName(entity) ?? "");
 
+        // The prices and the currency rates, read everywhere rather than only at a dig site. See
+        // Valuation.BuildPricesWhenDue.
+        using (Spent.On("Tick/BuildPrices"))
+            _valuation?.BuildPricesWhenDue();
+
         using (Spent.On("Tick/Offsets"))
             Offsets();
 
@@ -1076,6 +1112,9 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
 
         using (Spent.On("Tick/PricesMissing"))
             WarnWhenPricesMissing();
+
+        using (Spent.On("Tick/PriceInMoved"))
+            SayPriceInMoved();
 
         using (Spent.On("Tick/ReleaseRouting"))
             ReleaseRoutingWhenDone();

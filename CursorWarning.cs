@@ -34,6 +34,7 @@ internal static class CursorWarning
         "AutoExpedition: Automation has been disabled.\nEnable it in Settings > Automation and accept the risks.",
         "AutoExpedition: ExileInput2 is out of date.\nUpdate it - automation will not work fully.", "Item held",
         "AutoExpedition: NinjaPricer has no prices.\nLoot lists with MIN match nothing.",
+        "AutoExpedition: default prices are now in chaos (was exalts)\nYou can change it back in Display > Prices > Price in. (10s)",
     };
 
     /// <summary>
