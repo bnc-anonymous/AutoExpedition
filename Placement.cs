@@ -2028,8 +2028,12 @@ internal sealed class Placement
         // The window's own remnant where the run did not open it, so the pick is read back from the remnant clicked.
         _picked = _change?.Entity ?? _chore ?? Options.Whose(gc, scan)?.Entity;
 
+        // Aimed clear of any keyword in the reward's name, which pins a tooltip instead of taking the option. Scrollable
+        // is the option Pick just found. See Options.ClickableClearOfKeywords.
+        var aim = Options.ClickableClearOfKeywords(Options.Scrollable);
+
         _input.SetTolerance(12);
-        _input.MoveTo(rect);
+        _input.MoveTo(aim.Width > 0f && aim.Height > 0f ? aim : rect);
         Wait(Step.Choosing);
         Say("Choosing", byName
             ? $"nothing in the window is priced, so taking {name} from the preference list"

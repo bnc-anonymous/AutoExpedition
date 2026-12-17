@@ -2261,6 +2261,11 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
                 Options.Draw(Graphics, GameController, Settings, _valuation, _scan, _planning.Plan);
         }
 
+        // Whatever the window's prices are set to, as it is a debug drawing of where the run clicks. See
+        // DebugSettings.DrawCombinationClickAreas.
+        using (Spent.On("Options.DrawCombinationClickAreas"))
+            Options.DrawCombinationClickAreas(Graphics, GameController, Settings);
+
 
         // Before the panel gate and the dig-site test: the stash and the inventory are panels, and tablets are rerolled
         // in a hideout. See Tablets.

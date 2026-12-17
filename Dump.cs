@@ -1587,7 +1587,8 @@ internal static class Dump
                          $"at ({at.X:0},{at.Y:0} {at.Width:0}x{at.Height:0})  " +
                          $"in ({parent.X:0},{parent.Y:0} {parent.Width:0}x{parent.Height:0})" +
                          $"  clickable ({Options.Clickable(option).X:0},{Options.Clickable(option).Y:0} " +
-                         $"{Options.Clickable(option).Width:0}x{Options.Clickable(option).Height:0})");
+                         $"{Options.Clickable(option).Width:0}x{Options.Clickable(option).Height:0})" +
+                         KeywordsOfOptionSaid(option));
 
             // **Only for the one being clicked, and only because the row is not the button.**
             //
@@ -1613,11 +1614,12 @@ internal static class Dump
                 var kid = kids[k];
                 var box = Safe.Read(() => kid.GetClientRectCache, default(ExileCore2.Shared.RectangleF));
                 // **The point the plugin would actually send the cursor to**, which is the middle
-                // of what Clickable hands back rather than the middle of the row. Those are only
-                // the same when no icon is in the way, and the whole question here is what happens
-                // when one is. A synthetic row centre printed here once already sent this hunt off
-                // after the wrong five pixels.
-                var spot = Options.Clickable(option);
+                // of what ClickableClearOfKeywords hands back rather than the middle of the row. Those
+                // are only the same when no icon or keyword is in the way, and the whole question here
+                // is what happens when one is. A synthetic row centre printed here once already sent
+                // this hunt off after the wrong five pixels. ExileInput2 scatters each click about a
+                // point near the middle, inside the rectangle.
+                var spot = Options.ClickableClearOfKeywords(option);
                 var aim = new System.Numerics.Vector2(spot.X + spot.Width / 2f,
                     spot.Y + spot.Height / 2f);
                 var on = aim.X >= box.Left && aim.X <= box.Right &&
@@ -1637,6 +1639,23 @@ internal static class Dump
                          "the window falls back to plain price. Either the reward list belongs to " +
                          "a different remnant, or it is stale (rolled since it was read).");
         }
+    }
+
+    /// <summary>
+    /// The elements inside an option's reward text, which a click is kept off, and the rectangle the click is aimed in,
+    /// for one option line. See Options.ClickableClearOfKeywords.
+    /// </summary>
+    private static string KeywordsOfOptionSaid(ExileCore2.PoEMemory.Element option)
+    {
+        var keywords = Safe.Read(() => Options.KeywordRectsOfOption(option), null);
+
+        if (keywords is not { Count: > 0 })
+            return "  nothing inside the reward text";
+
+        var aim = Safe.Read(() => Options.ClickableClearOfKeywords(option), default(ExileCore2.Shared.RectangleF));
+
+        return $"  inside the reward text {string.Join(", ", keywords.Select(k => $"({k.X:0},{k.Y:0} {k.Width:0}x{k.Height:0})"))}" +
+               $"  -> click in ({aim.X:0},{aim.Y:0} {aim.Width:0}x{aim.Height:0})";
     }
 
     /// <summary>Every remnant and how far it is, when the one underfoot could not be settled.</summary>

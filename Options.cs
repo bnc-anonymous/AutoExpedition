@@ -838,6 +838,110 @@ internal static class Options
         return clear.Width > 0f && clear.Height > 0f ? clear : row;
     }
 
+    /// <summary>
+    /// Where in a combination row a click takes the option: Clickable, less every element inside the reward's text.
+    ///
+    /// A reward name can hold a keyword, drawn underlined with a tooltip: "[Rarity|Unique] Jewellery" shows "Unique".
+    /// The keyword is an element of its own inside the reward text (child 0), and a left click on it pins its tooltip
+    /// instead of taking the option. Dump 2026-12-17 11:21:39: the cursor at (531,227) on the 81x29 element at (524,215)
+    /// holding "Unique", inside the reward text at (524,215 192x30), with the game's hover tooltip shown on
+    /// it. So everything inside the reward text is carved out, as the rune icons are, and the click goes to the widest
+    /// stretch left. A name with no keyword holds nothing over a pixel across (dump 2026-12-17 11:29:39), so its row is
+    /// aimed at as Clickable aims at it.
+    ///
+    /// For the click only. The border and the prices are drawn on Clickable, round the whole option. Clickable as it is
+    /// when nothing inside the text can be read, or when carving leaves nothing.
+    /// </summary>
+    internal static RectangleF ClickableClearOfKeywords(ExileCore2.PoEMemory.Element option)
+    {
+        var clickable = Clickable(option);
+
+        if (clickable.Width <= 0f || clickable.Height <= 0f)
+            return clickable;
+
+        var keywords = KeywordRectsOfOption(option);
+
+        if (keywords.Count == 0)
+            return clickable;
+
+        var clear = Panels.Clearest(clickable, keywords);
+
+        return clear.Width > 0f && clear.Height > 0f ? clear : clickable;
+    }
+
+    /// <summary>
+    /// The rectangles of every element over a pixel across inside an option's reward text (child 0), down to KeywordDepth
+    /// levels: the keywords a click must not land on. See ClickableClearOfKeywords.
+    /// </summary>
+    internal static List<RectangleF> KeywordRectsOfOption(ExileCore2.PoEMemory.Element option)
+    {
+        var found = new List<RectangleF>();
+        var text = Safe.Kids(option) is { Count: > 0 } kids ? kids[0] : null;
+
+        void Walk(ExileCore2.PoEMemory.Element at, int depth)
+        {
+            if (at == null || depth > KeywordDepth || Safe.Kids(at) is not { } inside)
+                return;
+
+            foreach (var kid in inside)
+            {
+                var rect = Safe.Read(kid, static e => e.GetClientRectCache, default(RectangleF));
+
+                // Over a pixel each way. Every reward text read held an element printed 1x1 - the plain names one each,
+                // "[Rarity|Unique] Jewellery" one beside its keyword (dump 2026-12-17 11:29:39) - which a click cannot be
+                // said to land on, and carving it only moved the click on rows with no keyword at all.
+                if (rect.Width > 1f && rect.Height > 1f)
+                    found.Add(rect);
+
+                Walk(kid, depth + 1);
+            }
+        }
+
+        Walk(text, 1);
+
+        return found;
+    }
+
+    /// <summary>
+    /// Frames, for every combination in the window, where an automated pick clicks it (ClickableClearOfKeywords) in
+    /// green, and the keywords inside its reward name (KeywordRectsOfOption) in red. Debug > Draw combination click
+    /// areas. A row scrolled out of the list is skipped, as the prices skip it.
+    /// </summary>
+    public static void DrawCombinationClickAreas(Graphics graphics, GameController gc, AutoExpeditionSettings settings)
+    {
+        if (!Safe.Read(() => settings.Debug.DrawCombinationClickAreas.Value, false) || !Open(gc))
+            return;
+
+        var options = Safe.Read(() => gc.IngameState.IngameUi.Expedition2Window.Options, null);
+
+        if (options is not { Count: > 0 })
+            return;
+
+        var view = Viewport(gc, Element(options));
+
+        foreach (var option in options)
+        {
+            if (option == null)
+                continue;
+
+            var click = ClickableClearOfKeywords(option);
+
+            if (click.Width <= 0f || click.Height <= 0f || !Within(view, click))
+                continue;
+
+            graphics.DrawFrame(click, Color.LimeGreen, 2);
+
+            foreach (var keyword in KeywordRectsOfOption(option))
+                graphics.DrawFrame(keyword, Color.Red, 2);
+        }
+    }
+
+    /// <summary>
+    /// How deep inside the reward text KeywordRectsOfOption looks. The keyword read so far was one level down; the bound
+    /// is there because a bad read can make a tree of anything.
+    /// </summary>
+    private const int KeywordDepth = 3;
+
     private static ExileCore2.PoEMemory.Element Panel(ExileCore2.PoEMemory.Element option)
     {
         var at = Safe.Read(option, static e => e.Parent, null);

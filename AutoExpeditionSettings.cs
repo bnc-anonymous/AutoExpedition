@@ -6227,6 +6227,17 @@ public class DebugSettings
     public ToggleNode ShowBlastRadius { get; set; } = new ToggleNode(false);
 
     /// <summary>
+    /// Frames, in the Runeshape Combinations window, where an automated pick clicks each combination, and the keywords
+    /// in each reward's name that the click is kept off. Drawn whatever Enable debug mode says. See
+    /// Options.DrawCombinationClickAreas and Options.ClickableClearOfKeywords.
+    /// </summary>
+    [Menu("Draw combination click areas",
+        "In the Runeshape Combinations window, frames where an automated pick clicks each combination (green)\n" +
+        "and the keywords in reward names it keeps off (red), such as Unique in Unique Jewellery:\n" +
+        "clicking a keyword pins its help text instead of taking the combination.")]
+    public ToggleNode DrawCombinationClickAreas { get; set; } = new ToggleNode(false);
+
+    /// <summary>
     /// The button that draws the edge points toward neighbours, and the edge point step beside it. Worked out on
     /// the tick after the press, from the markers, the reach and the ground, so it needs no plan. See
     /// Planner.ComputeEdgePointsForDrawing.
