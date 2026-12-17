@@ -63,6 +63,12 @@ internal static class CursorWarning
     /// <summary>How long the warning showing stays up, in seconds, when it set its own; null for the setting's.</summary>
     private static int? _shownFor;
 
+    /// <summary>
+    /// The piece of interface the warning showing is about, framed in red with it: what would have taken a placement
+    /// click, for Unclickable. Empty when the warning has none. See Placement.RefusalAtScreenPoint.
+    /// </summary>
+    private static ExileCore2.Shared.RectangleF _shownArea;
+
     /// <summary>Whether a placement status word is one this shows rather than the score area.</summary>
     public static bool IsWarning(string word) => word != null && Words.Contains(word);
 
@@ -73,6 +79,7 @@ internal static class CursorWarning
         {
             _shown = (word, DateTime.UtcNow);
             _shownFor = null;
+            _shownArea = default;
         }
     }
 
@@ -83,11 +90,27 @@ internal static class CursorWarning
         {
             _shown = (word, DateTime.UtcNow);
             _shownFor = seconds;
+            _shownArea = default;
+        }
+    }
+
+    /// <summary>Shows a warning with the piece of interface it is about, framed in red while it shows. See Show.</summary>
+    public static void Show(string word, ExileCore2.Shared.RectangleF area)
+    {
+        if (IsWarning(word))
+        {
+            _shown = (word, DateTime.UtcNow);
+            _shownFor = null;
+            _shownArea = area;
         }
     }
 
     /// <summary>Takes the warning down. Called when a placement run begins.</summary>
-    public static void Clear() => _shown = ("", DateTime.MinValue);
+    public static void Clear()
+    {
+        _shown = ("", DateTime.MinValue);
+        _shownArea = default;
+    }
 
     /// <summary>Takes the warning down if it is this word, leaving any other warning showing.</summary>
     public static void Clear(string word)
@@ -124,6 +147,12 @@ internal static class CursorWarning
 
         // Fades over its last second rather than vanishing mid-read.
         var alpha = (int)(255 * Math.Clamp(seconds - age, 0d, 1d));
+
+        if (_shownArea.Width > 0f && _shownArea.Height > 0f)
+        {
+            graphics.DrawBox(_shownArea, Color.FromArgb(alpha * 60 / 255, Warning));
+            graphics.DrawFrame(_shownArea, Color.FromArgb(alpha, Warning), 2);
+        }
 
         graphics.DrawTextWithBackground(text, at, Color.FromArgb(alpha, Warning),
             Color.FromArgb(alpha * 200 / 255, Color.Black));

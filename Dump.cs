@@ -333,6 +333,40 @@ internal static class Dump
                          : $"\"{ran.Said}\" - {(ran.Why.Length > 0 ? ran.Why : "no detail")} " +
                            $"({(DateTime.UtcNow - ran.When).TotalSeconds:N1}s ago)"));
 
+        // Where the last press's time went, step by step. See Placement.StepTimeline.
+        var timeline = Placement.StepTimeline;
+
+        b.AppendLine($"  the last press, step by step ({timeline.Count}; each step's time runs to the next):" +
+                     (timeline.Count == 0 ? " no press since the plugin loaded" : ""));
+
+        var spent = new Dictionary<string, double>();
+        var inStep = "";
+
+        for (var i = 0; i < timeline.Count; i++)
+        {
+            var (at, step, landed) = timeline[i];
+            var lasted = i + 1 < timeline.Count ? (timeline[i + 1].At - at).TotalMilliseconds : 0d;
+
+            b.AppendLine($"    +{(at - timeline[0].At).TotalMilliseconds,6:0} ms  {step,-48} {(i + 1 < timeline.Count ? $"{lasted,5:0} ms" : "")}" +
+                         $"  ({landed} landed)");
+
+            // An indented entry - a change of mode, circle or action key, or a tap - is time inside the step it
+            // happened in, which the totals keep together; a step's name is its first word.
+            if (!step.StartsWith(' '))
+                inStep = step.Split(' ')[0];
+
+            if (i + 1 < timeline.Count)
+                spent[inStep] = spent.GetValueOrDefault(inStep) + lasted;
+        }
+
+        if (timeline.Count > 1)
+        {
+            var whole = (timeline[^1].At - timeline[0].At).TotalMilliseconds;
+
+            b.AppendLine($"    in all {whole:0} ms: " + string.Join(", ", spent.OrderByDescending(s => s.Value)
+                .Select(s => $"{s.Key} {s.Value:0} ms ({(whole > 0 ? s.Value / whole * 100 : 0):0}%)")));
+        }
+
         // What each action key loot click did about the plan, newest last. See Placement.PlanLootAhead.
         var lootPlans = Placement.LootPlansSaid;
 
@@ -902,6 +936,142 @@ internal static class Dump
             if (visible && address != ingame)
                 Walk(top, $"top {i},", 1);
         }
+
+        b.AppendLine();
+    }
+
+    /// <summary>
+    /// The bottom bar's element tree under IngameUi.GameUI: every element with its path from IngameUi, rectangle, text,
+    /// texture, background and highlight, for mapping Panels.Furniture, and each of its controls with the path it resolved
+    /// to. Lists hidden elements and walks into visible ones only.
+    /// </summary>
+    private static void BottomBarTree(StringBuilder b, GameController gc)
+    {
+        SectionHeader(b, "=== the bottom bar's elements (IngameUi.GameUI) ===");
+
+        var ui = Safe.Read(gc, static g => (ExileCore2.PoEMemory.Element)g.IngameState.IngameUi, null);
+        var bar = Safe.Read(gc, static g => (ExileCore2.PoEMemory.Element)g.IngameState.IngameUi.GameUI, null);
+        var barAddress = Safe.Read(bar, static e => (long)e.Address, 0L);
+        var tops = ui == null ? null : Safe.Kids(ui);
+        var barIndex = -1;
+
+        for (var i = 0; barAddress != 0L && tops != null && i < tops.Count; i++)
+        {
+            if (Safe.Read(tops[i], static e => (long)e.Address, 0L) == barAddress)
+            {
+                barIndex = i;
+
+                break;
+            }
+        }
+
+        if (barIndex < 0)
+        {
+            b.AppendLine($"  GameUI {(barAddress == 0L ? "not readable" : "is not a direct child of IngameUi")}");
+            b.AppendLine();
+
+            return;
+        }
+
+        string DescribeBarElement(ExileCore2.PoEMemory.Element at)
+        {
+            var rect = Safe.Read(at, static e => e.GetClientRectCache, default(ExileCore2.Shared.RectangleF));
+            var text = (Safe.Read(at, static e => e.Text, null) ?? "").Trim();
+            var texture = Safe.Read(at, static e => e.TextureName, null) ?? "";
+            var background = Safe.Read(at, static e => e.BgColor.A, (byte)0);
+            var lit = Safe.Read(at, static e => e.HasShinyHighlight, false) || Safe.Read(at, static e => e.isHighlighted, false);
+
+            return $"visible {Safe.Read(at, static e => e.IsVisible, false)} ({rect.X:0},{rect.Y:0} {rect.Width:0}x{rect.Height:0})" +
+                   $" kids {Safe.Read(at, static e => (int)e.ChildCount, 0)}" +
+                   (text.Length > 0 ? $" \"{(text.Length > 40 ? text[..40] : text)}\"" : "") +
+                   (texture.Length > 0 ? $" texture {System.IO.Path.GetFileNameWithoutExtension(texture)}" : "") +
+                   (background > 0 ? $" bg {background}" : "") +
+                   (lit ? " lit" : "") +
+                   (Panels.DetectsHover(at) ? " detectsHover" : "");
+        }
+
+        var pathOfAddress = new Dictionary<long, string>();
+        var lines = new List<string>();
+
+        void Walk(ExileCore2.PoEMemory.Element at, string path, int depth)
+        {
+            var kids = depth > 10 ? null : Safe.Kids(at);
+
+            if (kids == null)
+                return;
+
+            for (var i = 0; i < kids.Count && i < 80; i++)
+            {
+                var kid = kids[i];
+
+                if (kid == null)
+                    continue;
+
+                var here = $"{path},{i}";
+
+                pathOfAddress[Safe.Read(kid, static e => (long)e.Address, 0L)] = here;
+                lines.Add($"  {new string(' ', depth * 2)}[{here}] {DescribeBarElement(kid)}");
+
+                if (Safe.Read(kid, static e => e.IsVisible, false))
+                    Walk(kid, here, depth + 1);
+            }
+        }
+
+        Walk(bar, $"{barIndex}", 0);
+
+        b.AppendLine($"  GameUI is IngameUi[{barIndex}], {DescribeBarElement(bar)}, {lines.Count} elements below it");
+
+        void DescribeNamedElement(string name, ExileCore2.PoEMemory.Element at)
+        {
+            var address = Safe.Read(at, static e => (long)e.Address, 0L);
+
+            b.AppendLine(address == 0L
+                ? $"  {name}: not readable"
+                : $"  {name}: {(pathOfAddress.TryGetValue(address, out var path) ? $"[{path}]" : "not under GameUI")} {DescribeBarElement(at)}");
+        }
+
+        DescribeNamedElement("ExileCore2's IngameUi.SkillBar", Safe.Read(gc, static g => (ExileCore2.PoEMemory.Element)g.IngameState.IngameUi.SkillBar, null));
+        DescribeNamedElement("ExileCore2's GameUI.FlaskPanel", Safe.Read(gc, static g => g.IngameState.IngameUi.GameUI.FlaskPanel, null));
+        DescribeNamedElement("ExileCore2's GameUI.LifeOrb", Safe.Read(gc, static g => g.IngameState.IngameUi.GameUI.LifeOrb, null));
+        DescribeNamedElement("ExileCore2's GameUI.ManaOrb", Safe.Read(gc, static g => g.IngameState.IngameUi.GameUI.ManaOrb, null));
+        DescribeNamedElement("ExileCore2's IngameUi.ExpeditionDetonatorElement",
+            Safe.Read(gc, static g => (ExileCore2.PoEMemory.Element)g.IngameState.IngameUi.ExpeditionDetonatorElement, null));
+
+        // Each control Panels.Furniture keeps the cursor off, where it sits and what it is.
+        foreach (var (name, element) in Panels.FurnitureElements(gc))
+        {
+            var address = Safe.Read(element, static e => (long)e.Address, 0L);
+
+            b.AppendLine($"  furniture {name}: " +
+                         (element == null
+                             ? "MISSING"
+                             : $"{(pathOfAddress.TryGetValue(address, out var path) ? $"[{path}]" : "not under GameUI")} {DescribeBarElement(element)}"));
+        }
+
+        foreach (var line in lines)
+            b.AppendLine(line);
+
+        b.AppendLine();
+    }
+
+    /// <summary>
+    /// Every visible element in the interface that detects hover, with the click test's verdict on it. See
+    /// Panels.DescribeClickTestElements.
+    /// </summary>
+    private static void ClickTestElements(StringBuilder b, GameController gc)
+    {
+        SectionHeader(b, "=== interface elements that detect hover, and the click test's verdict ===");
+
+        foreach (var line in Panels.MeasureHoverTargets(gc, 10))
+            b.AppendLine(line);
+
+        const int limit = 4000;
+        var lines = Panels.DescribeClickTestElements(gc, limit);
+
+        b.AppendLine($"  {lines.Count} element(s){(lines.Count >= limit ? $", stopped at {limit}" : "")}; paths are child indices from IngameUi");
+
+        foreach (var line in lines)
+            b.AppendLine(line);
 
         b.AppendLine();
     }
@@ -1988,6 +2158,8 @@ internal static class Dump
         }
         b.AppendLine();
         EscapeMenuTree(b, gc);
+        BottomBarTree(b, gc);
+        ClickTestElements(b, gc);
         SectionHeader(b, "=== every visible label in the interface (find popups here) ===");
 
         var root = Safe.Read(() => gc.IngameState.IngameUi, null);
@@ -4335,10 +4507,7 @@ internal static class Dump
                      $"could not be classified yet); the walk has since classified " +
                      $"{Scan.Missed:N0} that the callback had not");
         b.AppendLine($"  last sweep walked {Scan.Walked:N0} entities");
-        b.AppendLine($"  interface questions: {Panels.Walked:N0} reached the tree walk, " +
-                     $"{Panels.Culled:N0} were culled by the rectangle test against " +
-                     $"{Panels.Rects} top level rects, of which {Panels.Wide:N0} sightings were " +
-                     "screen sized - a cull that never fires is one whose rects cover everything");
+        b.AppendLine($"  interface questions: {Panels.Walked:N0} fresh point questions reached the hover list");
         var clearOfPanels = Panels.LastClearOfPanels;
 
         b.AppendLine($"  panels at the last draw (read only while Hide behind panels is on): {Panels.SidePanels} side{Panels.SidePanelsSaid} " +

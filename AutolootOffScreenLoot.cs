@@ -395,7 +395,11 @@ internal static partial class Autoloot
     private static bool LabelBehindPanel(GameController gc, List<RectangleF> covered, Entity item) =>
         Placement.Button(gc, item, []).Rect is { Width: > 0f } rect &&
         new Vector2(rect.Center.X, rect.Center.Y) is var centre && Placement.OnScreen(gc, centre) &&
-        (Panels.Covers(covered, centre) || Panels.Blocked(gc, centre, true));
+        // The cheap test, which keeps the hover list from where the character last stood still: this is asked while
+        // choosing whether to chase, from Autoloot's scan every ScanEvery when nothing on screen was chosen, and the
+        // fresh test gathers the whole list each frame it is asked (about 1.3 ms and 2 MB). The pickup's click asks
+        // fresh at the cursor. See Panels.Blocked.
+        (Panels.Covers(covered, centre) || Panels.Blocked(gc, centre));
 
     /// <summary>Whether the player stands within PickupReachGrid of the chase's item.</summary>
     private static bool ChaseTargetInReach(GameController gc)

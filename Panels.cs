@@ -67,16 +67,20 @@ internal static class Panels
     /// corner hid an excavated chest's label completely, and the plugin was willing to send the
     /// cursor into it.
     ///
-    /// So this asks the tree instead. Every direct child of the interface root that is visible and
-    /// covers the spot counts as in the way, with one exception: anything as large as the window
-    /// itself, which is a layer rather than a panel - the world, the ground labels, the health
-    /// globes' backdrop. Those cover everything and block nothing.
+    /// So this asks the tree instead, for the elements the game flags as detecting hover
+    /// (ElementFlags.DetectsHover), each at its own rectangle, judged by Allowed. Layers the size of the screen are
+    /// left out: the world and the ground labels' layer detect hover over everything and block nothing. See
+    /// HoverTargets.
     ///
-    /// **What blocks is what is PAINTED, not what a panel's bounds enclose.** The map objectives
-    /// block is mostly empty: its heading and its lines of text sit inside a rectangle far larger
-    /// than either, and the space between them can be clicked straight through. Treating the
-    /// rectangle as solid refused clicks that would have worked, so the walk goes down to the
-    /// leaves - an element with no visible children, or one with text on it - and only those count.
+    /// **What blocks is what detects hover, not what is painted.** The walk used to count every element with a
+    /// texture, a background or text, and was wrong both ways, seen in game with Debug > Draw click blockers
+    /// (2026-12-17). It refused clicks the game lets through: the clock, KillPointsBase, the minimap, the map
+    /// objectives' headings and the quest tracker's text. It passed controls with nothing painted that take the click:
+    /// the kill counter's button, the menu button and the quest tracker's "(i)". The elements flagged as detecting
+    /// hover, drawn on screen, matched what the player found they could not click through.
+    ///
+    /// **Not cut to their ancestors' rectangles.** A quest's "(i)" is a 36x36 child of an underline 2 pixels tall, and
+    /// the game takes a click over all of it (dump 2026-12-17 16:51:50).
     ///
     /// Wrong in the cautious direction costs a walk; wrong the other way sends the cursor into a
     /// panel, and a click that lands anywhere unintended in this game moves the character. Hence
@@ -92,23 +96,26 @@ internal static class Panels
         // character. The readiness pass asks about every link of the chain, every frame, to decide
         // what colour to paint a dot.
         //
-        // Those cost the same and are worth wildly different amounts. Measured: the walk is 0.74ms
-        // once the interface is snapshotted, and the readiness pass ran it about four times a frame
-        // - three milliseconds of a sixteen millisecond frame spent colouring dots.
+        // Those cost the same and are worth wildly different amounts. Measured on an earlier walk,
+        // which went only into elements over the point: 0.74ms once the interface is snapshotted, and
+        // the readiness pass ran it about four times a frame - three milliseconds of a sixteen
+        // millisecond frame spent colouring dots. The run's test is now the hover list, gathered once
+        // a frame; its cost is the frame table's Panels.HoverTargets. See HoverTargets.
         //
         // **Memoising it did not help, and could not.** The answers were kept against the rounded
         // screen position, which moves under a world spot every time the camera does. Standing
         // still the memo hit; walking - the only time the stutter is felt - every frame was a miss.
         //
-        // So the two callers get different tests. The run gets the walk. The drawing gets the
-        // rectangles gathered once a frame by Snapshot, which is arithmetic: the fixed furniture
-        // and the named panels, no tree, no keeping, nothing to go stale inside a frame.
+        // So the two callers get different tests. The run gets the hover list gathered this frame.
+        // The drawing gets arithmetic on rectangles already gathered: the furniture and the named
+        // panels (Snapshot, Covered), and the hover list kept from where the character last came to
+        // rest (RestingHoverTargets).
         //
-        // **What the cheap test misses is a dot painted green under some small unnamed element**,
-        // and that costs nothing, because the run checks again with fresh set before it moves and
-        // refuses with a reason if the spot turns out to be covered. The expensive answer is still
-        // there for the decision that needs it; it is no longer paid for sixty times a second to
-        // tint something.
+        // **What the cheap test misses is the interface changing while the character stands
+        // still**, and that costs only a ring's colour, because the run checks again with fresh set
+        // before it moves and refuses with a reason if the spot turns out to be covered. The
+        // expensive answer is still there for the decision that needs it; it is not paid for sixty
+        // times a second to tint something.
         if (!fresh)
         {
             bool furnished;
@@ -120,7 +127,17 @@ internal static class Panels
                 return true;
 
             using (Spent.On("Blocked/Covered"))
-                return Covers(Covered(gc), at);
+            {
+                if (Covers(Covered(gc), at))
+                    return true;
+            }
+
+            using (Spent.On("Blocked/RestingHover"))
+            {
+                var (hit, allowed, _) = HoverTargetAt(gc, at, RestingHoverTargets(gc));
+
+                return hit != null && !allowed;
+            }
         }
 
         return Blocking(gc, at);
@@ -128,32 +145,14 @@ internal static class Panels
 
     private static bool Blocking(GameController gc, Vector2 at)
     {
-        var ui = Safe.Read(gc, static g => (Element)g.IngameState.IngameUi, null);
-        var window = Safe.Read(gc, static g => g.Window.GetWindowRectangle(), default);
-
-        if (ui == null || window.Width <= 0f || window.Height <= 0f)
-            return false;
-
         // Written down rather than worked out, and checked first because it is both cheaper and
         // more certain than the walk. See Furniture.
         if (Furnished(gc, at))
             return true;
 
-        // **Nothing to descend into when nothing top level covers the point.** The walk exists to
-        // find the smallest visible element painting at a spot, and an element can only paint where
-        // its ancestors do - so a point outside every top level child of the interface has nothing
-        // above it at any depth. A spot on open ground is that point, which is almost every spot
-        // this is asked about. See Snapshot.
-        if (!Inside(_panels, at))
-        {
-            Culled++;
-
-            return false;
-        }
-
         Walked++;
 
-        var hit = Over(ui, at, window.Width * window.Height * 0.6f, 0);
+        var (hit, allowed, _) = HoverTargetAt(gc, at);
 
         // **The two tests disagreed about ground labels and only one of them had done the reading.**
         // The hover check knows that an expedition label is decoration except at three known button
@@ -164,7 +163,7 @@ internal static class Panels
         //
         // So the rectangle test now ends in the same judgement the hover test makes. One rule, in
         // one place, for the one question they both ask.
-        return hit != null && !Allowed(gc, hit).Allowed;
+        return hit != null && !allowed;
     }
 
     /// <summary>
@@ -187,9 +186,7 @@ internal static class Panels
         if (Furnished(gc, at))
             return InBuffBar(gc, at) ? "the buff bar" : "the bottom bar";
 
-        var ui = Safe.Read(gc, static g => (Element)g.IngameState.IngameUi, null);
-        var window = Safe.Read(gc, static g => g.Window.GetWindowRectangle(), default);
-        var hit = ui == null || window.Width <= 0f ? null : Over(ui, at, window.Width * window.Height * 0.6f, 0);
+        var hit = HoverTargetAt(gc, at).Hit;
 
         if (hit == null)
             return "part of the interface";
@@ -254,124 +251,564 @@ internal static class Panels
         return false;
     }
 
-    public static string Why(GameController gc, Vector2 at)
+    /// <param name="fresh">
+    /// False to answer from the list the drawing keeps (RestingHoverTargets), for a reason given with Blocked's cheap
+    /// test. True reads the interface this frame. See Blocked.
+    /// </param>
+    public static string Why(GameController gc, Vector2 at, bool fresh = true)
     {
-        var ui = Safe.Read(gc, static g => (Element)g.IngameState.IngameUi, null);
-        var window = Safe.Read(gc, static g => g.Window.GetWindowRectangle(), default);
-
-        if (ui == null || window.Width <= 0f || window.Height <= 0f)
-            return "no interface to test against";
-
         if (Furnished(gc, at))
             return $"BLOCKED by {(InBuffBar(gc, at) ? "the buff bar" : "the bottom bar")} - {Furnishings(gc)}";
 
-        var hit = Over(ui, at, window.Width * window.Height * 0.6f, 0);
+        // The other test Blocked's cheap path makes, so a reason given with it names what it found.
+        if (!fresh && CoveringRect(Covered(gc), at) is { Width: > 0f } panel)
+            return $"BLOCKED by a panel this plugin knows at ({panel.X:0},{panel.Y:0} {panel.Width:0}x{panel.Height:0})";
+
+        var (hit, allowed, why) = fresh
+            ? HoverTargetAt(gc, at)
+            : HoverTargetAt(gc, at, RestingHoverTargets(gc));
 
         if (hit == null)
-            return "clear - nothing drawn there";
+            return "clear - nothing there detects hover";
 
         var text = Safe.Read(hit, static e => e.Text, null) ?? "";
         var texture = Safe.Read(hit, static e => e.TextureName, null) ?? "";
         var rect = Safe.Read(hit, static e => e.GetClientRectCache, default);
-        var verdict = Allowed(gc, hit);
 
         var named = text.Trim().Length > 0
             ? $"\"{text.Trim()}\""
             : texture.Length > 0
                 ? texture
-                : "an unnamed painted element";
+                : "an unnamed element";
 
         // **Everything that decided it, because the name is often the least reliable part.** A
         // read of Text on an element that has none comes back as whatever bytes were there, so a
-        // blocker can announce itself as two characters of nonsense - and the walk treats any
-        // non-empty text as proof the element paints. The path says what it really is, and the
-        // texture, background and interactive flags say which of the three tests caught it.
-        return $"{(verdict.Allowed ? "CLEAR" : "BLOCKED")} by {named} " +
-               $"at ({rect.X:0},{rect.Y:0} {rect.Width:0}x{rect.Height:0}) - {verdict.Why}" +
+        // blocker can announce itself as two characters of nonsense. The path says what it really
+        // is, and the flags say what the game makes of it.
+        return $"{(allowed ? "CLEAR" : "BLOCKED")} by {named} " +
+               $"at ({rect.X:0},{rect.Y:0} {rect.Width:0}x{rect.Height:0}) - {why}" +
                $" [{Path(hit)}" +
                $" texture={(texture.Length > 0 ? texture : "none")}" +
                $" bg={Safe.Read(hit, static e => e.BgColor.A, (byte)0)}" +
                $" lit={Interactive(hit)}" +
+               $" detectsHover={DetectsHover(hit)}" +
                $" kids={Safe.Read(hit, static e => (int)e.ChildCount, 0)}]";
     }
 
     /// <summary>
-    /// What is actually drawn at this spot, or null when nothing is.
+    /// Every visible element in the interface that the game flags as detecting hover, with its own rectangle, in the
+    /// order a walk from IngameUi meets them, gathered once a frame. Layers of at least 60% of the window and elements
+    /// with no area are left out. See Blocked.
     ///
-    /// Returns the element rather than a bool so the caller can ask what it is. See Blocked.
+    /// **Two subtrees are not walked** (HoverSkipped):
+    /// - The ground labels (IngameUi.ItemsOnGroundLabelElement, [8] at (0,0 176x30) in dump 2026-12-17 16:51:50). The
+    ///   walk before this one went only into elements over the point, and never reached them through that rectangle,
+    ///   so a label has never been a blocker here. Labels have tests of their own: Placement.Buttons for a remnant's
+    ///   buttons, Placement.Exposed for one label over another, and Panels.UnderCursor at the click. Walked, an item's
+    ///   own label would refuse autoloot's click on that item.
+    /// - The chat panel while chat is shut. Allowed lets everything in it through then, and it holds a line for every
+    ///   message of the session.
+    ///
+    /// **Once a frame, because the run asks many times a frame.** Autoloot tests every candidate spot, and a walk of
+    /// the whole visible tree for each would be paid again for an answer that cannot change within a frame. Fresh
+    /// still means read this frame.
+    ///
+    /// **Visibility by IsVisibleLocal, the element's own flag.** The walk goes only into visible elements, so an
+    /// element is reached only through visible ancestors and its own flag decides. Measured against IsVisible on the
+    /// same walk (dump 2026-12-17 17:25:16): the same 292 elements read and 43 counted, in 1.31 ms and 1.85 MB
+    /// allocated against 3.31 ms and 4.5 MB (medians of 10). **[suspected]** IsVisible reads the parent chain each
+    /// time, as ExileApi's does; ExileCore2's is obfuscated. MeasureHoverTargets still sets the two side by side.
     /// </summary>
-    private static Element Over(Element element, Vector2 at, float whole, int depth)
+    private static List<(Element Element, RectangleF Rect)> HoverTargets(GameController gc)
     {
-        if (element == null || depth > 8)
-            return null;
+        if (_hoverTargetsAt == Frame.Number)
+            return _hoverTargets;
 
-        var kids = Safe.Kids(element);
+        _hoverTargetsAt = Frame.Number;
+        _hoverTargets.Clear();
 
-        if (kids == null)
-            return null;
-
-        foreach (var kid in kids)
+        using (Spent.On("Panels.HoverTargets"))
         {
-            if (kid == null || !Safe.Read(kid, static e => e.IsVisible, false))
-                continue;
+            var ui = Safe.Read(gc, static g => (Element)g.IngameState.IngameUi, null);
+            var window = Safe.Read(gc, static g => g.Window.GetWindowRectangle(), default);
 
-            var rect = Safe.Read(kid, static e => e.GetClientRectCache, default);
+            if (ui == null || window.Width <= 0f || window.Height <= 0f)
+                return _hoverTargets;
 
-            if (rect.Width <= 0f || rect.Height <= 0f ||
-                at.X < rect.Left || at.X > rect.Right || at.Y < rect.Top || at.Y > rect.Bottom)
-                continue;
+            var layer = window.Width * window.Height * 0.6f;
+            var skipped = HoverSkipped(gc);
 
-            // A layer rather than a panel: the world, the ground labels, the backdrop. They cover
-            // everything and block nothing, so only what is inside them matters.
-            if (rect.Width * rect.Height >= whole)
+            HoverVisited = 0;
+
+            void Walk(Element at, int depth)
             {
-                var inside = Over(kid, at, whole, depth + 1);
+                if (depth > HoverDepth)
+                    return;
 
-                if (inside != null)
-                    return inside;
+                foreach (var kid in Safe.Kids(at) ?? [])
+                {
+                    if (kid == null || !Safe.Read(kid, static e => e.IsVisibleLocal, false))
+                        continue;
 
-                continue;
+                    HoverVisited++;
+
+                    if (skipped.Contains(Safe.Read(kid, static e => (long)e.Address, 0L)))
+                        continue;
+
+                    if (DetectsHover(kid))
+                    {
+                        var rect = Safe.Read(kid, static e => e.GetClientRectCache, default);
+
+                        if (rect.Width > 0f && rect.Height > 0f && rect.Width * rect.Height < layer)
+                            _hoverTargets.Add((kid, rect));
+                    }
+
+                    Walk(kid, depth + 1);
+                }
             }
 
-            // Whether this element PAINTS anything, which is the whole question.
-            //
-            // Having no children was the first answer and it is wrong in both directions: a panel's
-            // backdrop is a container full of rows and still perfectly solid, while an empty layout
-            // box paints nothing and can be clicked straight through. The element says which it is
-            // - a texture to draw, text to write, or a background colour that is not transparent.
-            // Anything with none of those is a box holding other things, so the walk goes into it.
-            var texture = Safe.Read(kid, static e => e.TextureName, null);
-            var text = Safe.Read(kid, static e => e.Text, null);
-            var background = Safe.Read(kid, static e => e.BgColor.A, (byte)0);
-
-            // A texture or a filled background is the element itself painting, whatever else it
-            // holds - a panel's backdrop is a container full of rows and still perfectly solid.
-            if (!string.IsNullOrEmpty(texture) || background > 0)
-                return kid;
-
-            // **Text only counts on something with nothing inside it.**
-            //
-            // Reading Text on an element that has none returns whatever bytes happened to be there,
-            // and the walk was taking any non-empty string as proof the element paints. A container
-            // of nine children at the top of the screen - no texture, no background - announced
-            // itself as two characters of nonsense and refused every spot behind it.
-            //
-            // A real piece of text is a leaf: the label IS the text. A box with children that also
-            // reports text is a bad read far more often than it is a label, and the cost of being
-            // wrong is only that the walk carries on into the children, where anything actually
-            // painted will catch the point anyway.
-            var holds = Safe.Read(kid, static e => (int)e.ChildCount, 0);
-
-            if (!string.IsNullOrWhiteSpace(text) && holds == 0)
-                return kid;
-
-            var deeper = Over(kid, at, whole, depth + 1);
-
-            if (deeper != null)
-                return deeper;
+            Walk(ui, 0);
         }
 
-        return null;
+        return _hoverTargets;
+    }
+
+    /// <summary>
+    /// How many levels below IngameUi HoverTargets looks. A quest's "(i)" is nine down
+    /// ([7,1,0,0,0,0,0,1,0], dump 2026-12-17 16:51:50).
+    /// </summary>
+    private const int HoverDepth = 12;
+
+    private static readonly List<(Element Element, RectangleF Rect)> _hoverTargets = [];
+    private static int _hoverTargetsAt = -1;
+
+    /// <summary>
+    /// The hover list Blocked's cheap test uses for the drawing, so the rings say what the run will. Gathered when the
+    /// character is at rest more than half a grid cell from where it was last gathered; otherwise the last one is used,
+    /// while moving too.
+    ///
+    /// **At rest is Placement.MovingForPress false**, the test an action key press uses: not walking by the client's
+    /// own flags (Actor.isMoving, the Moving action), not dodge rolling or sprinting by the animation, and the grid
+    /// position not changed by more than half a cell within 50 ms. A roll sets neither walking flag, and the position
+    /// catches movement that sets no flag, such as a knockback. The position alone would count as rest any pause of
+    /// over 50 ms in the position while walking; whether those happen has not been measured.
+    ///
+    /// **Why only at a new standing place.** A gathering costs about 1.3 ms and 1.9 MB (dump 2026-12-17 17:27:16),
+    /// which every frame would be over 100 MB a second. The interface is fixed to the screen; what moves is where the
+    /// planned spots fall on it, which the drawing works out every frame anyway.
+    ///
+    /// **What it misses**: the interface changing while the character stands still, such as the quest tracker
+    /// updating or a rare monster's health bar coming up, until the character next moves. The run never acts on this
+    /// list; its checks gather the interface fresh. See Blocked.
+    /// </summary>
+    private static List<(Element Element, RectangleF Rect)> RestingHoverTargets(GameController gc)
+    {
+        if (Placement.MovingForPress(gc))
+            return _restingHoverTargets;
+
+        var at = Safe.Read(gc, static g => g.Player.GridPos, Vector2.Zero);
+
+        if (_restingGathered && Vector2.Distance(at, _restingAt) <= 0.5f)
+            return _restingHoverTargets;
+
+        _restingAt = at;
+        _restingGathered = true;
+        _restingHoverTargets.Clear();
+        _restingHoverTargets.AddRange(HoverTargets(gc));
+
+        return _restingHoverTargets;
+    }
+
+    private static readonly List<(Element Element, RectangleF Rect)> _restingHoverTargets = [];
+    private static bool _restingGathered;
+    private static Vector2 _restingAt;
+
+    /// <summary>How many visible elements the last HoverTargets walk read. For the dump.</summary>
+    internal static int HoverVisited { get; private set; }
+
+    /// <summary>The addresses of the subtrees HoverTargets does not walk. See HoverTargets.</summary>
+    private static HashSet<long> HoverSkipped(GameController gc)
+    {
+        var skipped = new HashSet<long>();
+        var labels = Safe.Read(gc, static g => (long)g.IngameState.IngameUi.ItemsOnGroundLabelElement.Address, 0L);
+
+        if (labels != 0L)
+            skipped.Add(labels);
+
+        if (!Chatting(gc))
+        {
+            var chat = Safe.Read(gc, static g => (long)g.IngameState.IngameUi.ChatPanel.Address, 0L);
+
+            if (chat != 0L)
+                skipped.Add(chat);
+        }
+
+        return skipped;
+    }
+
+    /// <summary>
+    /// What gathering HoverTargets costs, for the dump: the walk repeated <paramref name="times"/> times, each timed and
+    /// its allocation counted, and then each top level child of the interface walked on its own, skipped subtrees
+    /// included, with its element count and time, the costliest first.
+    /// </summary>
+    internal static List<string> MeasureHoverTargets(GameController gc, int times)
+    {
+        var lines = new List<string>();
+        var took = new List<double>();
+        var allocated = new List<long>();
+
+        for (var i = 0; i < times; i++)
+        {
+            _hoverTargetsAt = -1;
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var clock = Stopwatch.StartNew();
+
+            HoverTargets(gc);
+
+            took.Add(clock.Elapsed.TotalMilliseconds);
+            allocated.Add(GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+        took.Sort();
+        allocated.Sort();
+
+        lines.Add($"  gathering the hover list, {times} times: {took[0]:0.00} / {took[times / 2]:0.00} / {took[^1]:0.00} ms " +
+                  $"(least / median / most), {allocated[times / 2] / 1024.0:N0} KB allocated (median); " +
+                  $"{HoverVisited:N0} visible elements read, {_hoverTargets.Count} detect hover and count");
+
+        // **The same walk deciding visibility by IsVisible**, which HoverTargets does not use. A walk that goes only
+        // into visible elements reaches an element only through visible ancestors, so the two agree if IsVisible is the
+        // element's flag and its ancestors'. The counts say whether they still do. See HoverTargets.
+        var tookLocal = new List<double>();
+        var allocatedLocal = new List<long>();
+        var (readLocal, countedLocal) = (0, 0);
+        var skippedNow = HoverSkipped(gc);
+        var window = Safe.Read(gc, static g => g.Window.GetWindowRectangle(), default);
+        var layerArea = window.Width * window.Height * 0.6f;
+        var root = Safe.Read(gc, static g => (Element)g.IngameState.IngameUi, null);
+
+        for (var i = 0; i < times && root != null; i++)
+        {
+            readLocal = 0;
+            countedLocal = 0;
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var clock = Stopwatch.StartNew();
+
+            void WalkLocal(Element at, int depth)
+            {
+                if (depth > HoverDepth)
+                    return;
+
+                foreach (var kid in Safe.Kids(at) ?? [])
+                {
+                    if (kid == null || !Safe.Read(kid, static e => e.IsVisible, false))
+                        continue;
+
+                    readLocal++;
+
+                    if (skippedNow.Contains(Safe.Read(kid, static e => (long)e.Address, 0L)))
+                        continue;
+
+                    if (DetectsHover(kid))
+                    {
+                        var rect = Safe.Read(kid, static e => e.GetClientRectCache, default);
+
+                        if (rect.Width > 0f && rect.Height > 0f && rect.Width * rect.Height < layerArea)
+                            countedLocal++;
+                    }
+
+                    WalkLocal(kid, depth + 1);
+                }
+            }
+
+            WalkLocal(root, 0);
+            tookLocal.Add(clock.Elapsed.TotalMilliseconds);
+            allocatedLocal.Add(GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+        if (tookLocal.Count > 0)
+        {
+            tookLocal.Sort();
+            allocatedLocal.Sort();
+
+            lines.Add($"  the same walk by IsVisible, for comparison, {tookLocal.Count} times: {tookLocal[0]:0.00} / " +
+                      $"{tookLocal[tookLocal.Count / 2]:0.00} / {tookLocal[^1]:0.00} ms, " +
+                      $"{allocatedLocal[allocatedLocal.Count / 2] / 1024.0:N0} KB allocated (median); " +
+                      $"{readLocal:N0} visible elements read, {countedLocal} detect hover and count" +
+                      (readLocal == HoverVisited && countedLocal == _hoverTargets.Count
+                          ? " - the same as the hover list"
+                          : " - NOT the same as the hover list"));
+        }
+
+        var ui = Safe.Read(gc, static g => (Element)g.IngameState.IngameUi, null);
+        var tops = ui == null ? null : Safe.Kids(ui);
+        var skipped = HoverSkipped(gc);
+        var subtrees = new List<(int Index, int Elements, double Ms, bool Skipped)>();
+
+        for (var i = 0; tops != null && i < tops.Count; i++)
+        {
+            var top = tops[i];
+
+            if (top == null || !Safe.Read(top, static e => e.IsVisibleLocal, false))
+                continue;
+
+            var elements = 0;
+            var clock = Stopwatch.StartNew();
+
+            void Walk(Element at, int depth)
+            {
+                if (depth > HoverDepth)
+                    return;
+
+                foreach (var kid in Safe.Kids(at) ?? [])
+                {
+                    if (kid == null || !Safe.Read(kid, static e => e.IsVisibleLocal, false))
+                        continue;
+
+                    elements++;
+
+                    if (DetectsHover(kid))
+                        _ = Safe.Read(kid, static e => e.GetClientRectCache, default);
+
+                    Walk(kid, depth + 1);
+                }
+            }
+
+            Walk(top, 1);
+            subtrees.Add((i, elements + 1, clock.Elapsed.TotalMilliseconds,
+                skipped.Contains(Safe.Read(top, static e => (long)e.Address, 0L))));
+        }
+
+        lines.Add($"  each visible top level child walked whole, costliest first (of {subtrees.Count}; skipped ones are " +
+                  "not walked by the hover list):");
+
+        foreach (var (index, elements, ms, skip) in subtrees.OrderByDescending(s => s.Ms).Take(12))
+            lines.Add($"    [{index}] {elements:N0} elements, {ms:0.00} ms{(skip ? " - skipped" : "")}");
+
+        return lines;
+    }
+
+    /// <summary>
+    /// What decides a click at this point: the first element of HoverTargets over it that Allowed refuses, else the
+    /// first over it that Allowed lets through, else none. Any refusing element over the point refuses it, since which
+    /// of two overlapping elements the game puts on top is not read.
+    /// </summary>
+    private static (Element Hit, bool Allowed, string Why) HoverTargetAt(GameController gc, Vector2 at) =>
+        HoverTargetAt(gc, at, HoverTargets(gc));
+
+    /// <summary>The same over a given list. See RestingHoverTargets.</summary>
+    private static (Element Hit, bool Allowed, string Why) HoverTargetAt(GameController gc, Vector2 at,
+        List<(Element Element, RectangleF Rect)> targets)
+    {
+        Element passing = null;
+        var passingWhy = "";
+
+        foreach (var (element, rect) in targets)
+        {
+            if (at.X < rect.Left || at.X > rect.Right || at.Y < rect.Top || at.Y > rect.Bottom)
+                continue;
+
+            var verdict = Allowed(gc, element);
+
+            if (!verdict.Allowed)
+                return (element, false, verdict.Why);
+
+            if (passing == null)
+            {
+                passing = element;
+                passingWhy = verdict.Why;
+            }
+        }
+
+        return (passing, true, passingWhy);
+    }
+
+    /// <summary>
+    /// The rectangle of what Blocked found over this point: the piece of furniture, else the element HoverTargetAt
+    /// decided on. Empty when nothing is there. For framing it with a warning. See CursorWarning.
+    /// </summary>
+    public static RectangleF BlockerRect(GameController gc, Vector2 at)
+    {
+        if (Furnished(gc, at))
+        {
+            foreach (var rect in _furniture)
+            {
+                if (at.X >= rect.Left && at.X <= rect.Right && at.Y >= rect.Top && at.Y <= rect.Bottom)
+                    return rect;
+            }
+        }
+
+        var hit = HoverTargetAt(gc, at).Hit;
+
+        if (hit == null)
+            return default;
+
+        foreach (var (element, rect) in HoverTargets(gc))
+        {
+            if (ReferenceEquals(element, hit))
+                return rect;
+        }
+
+        return default;
+    }
+
+    /// <summary>The first of these rectangles holding the point, or an empty one. See Covers.</summary>
+    public static RectangleF CoveringRect(List<RectangleF> covered, Vector2 at)
+    {
+        foreach (var rect in covered)
+        {
+            if (at.X >= rect.Left && at.X <= rect.Right && at.Y >= rect.Top && at.Y <= rect.Bottom)
+                return rect;
+        }
+
+        return default;
+    }
+
+    /// <summary>Whether the game flags an element as detecting hover, ElementFlags.DetectsHover. See Blocked.</summary>
+    internal static bool DetectsHover(Element element) =>
+        Safe.Read(element, static e => e.HasFlag(GameOffsets2.ElementFlags.DetectsHover), false);
+
+    /// <summary>
+    /// Draws, for Debug > Draw click blockers, what the placement run refuses to click through, by which test refuses
+    /// it:
+    /// - red: an element that detects hover and that Allowed refuses (HoverTargets);
+    /// - green frame: an element that detects hover that a click passes through, such as an enemy health bar with no
+    ///   rare monster alive;
+    /// - orange: the bottom bar's controls and the buff bar (Furniture, BuffBarRect);
+    /// - purple frame: the panels known by name (Covered);
+    /// - cyan frame: the buttons on remnants' ground labels (Placement.Buttons).
+    ///
+    /// At the cursor it writes the run's own verdict for that point (Placement.RefusalAtScreenPoint). Everything is
+    /// worked out again every DrawnVerdictsRefreshMs, not every frame.
+    /// </summary>
+    public static void DrawClickBlockers(Graphics graphics, GameController gc, AutoExpeditionSettings settings)
+    {
+        if (!Safe.Read(() => settings.Debug.DrawClickBlockers.Value, false))
+            return;
+
+        // Gathering the hover list costs about 3 ms and 4.5 MB of allocation (dump 2026-12-17 17:07:05), so the
+        // verdicts, the cursor's included, are kept for a moment rather than worked out on every frame.
+        var now = Clock.ElapsedMilliseconds;
+        var cursor = Autoloot.CursorOnScreen(gc);
+
+        if (_drawnVerdictsAt < 0 || now - _drawnVerdictsAt >= DrawnVerdictsRefreshMs)
+        {
+            _drawnVerdictsAt = now;
+            _drawnVerdicts.Clear();
+
+            foreach (var (element, rect) in HoverTargets(gc))
+                _drawnVerdicts.Add((rect, !Allowed(gc, element).Allowed));
+
+            var (word, why, _) = Placement.RefusalAtScreenPoint(gc, cursor);
+
+            _drawnCursorVerdict = (word.Length == 0, word.Length == 0 ? "placement click here: clear" : $"placement click here: {word} - {why}");
+        }
+
+        foreach (var (rect, blocks) in _drawnVerdicts)
+        {
+            if (blocks)
+            {
+                graphics.DrawBox(rect, System.Drawing.Color.FromArgb(50, System.Drawing.Color.Red));
+                graphics.DrawFrame(rect, System.Drawing.Color.Red, 1);
+            }
+            else
+            {
+                graphics.DrawFrame(rect, System.Drawing.Color.FromArgb(180, System.Drawing.Color.LimeGreen), 1);
+            }
+        }
+
+        Snapshot(gc);
+
+        foreach (var rect in _furniture)
+        {
+            graphics.DrawBox(rect, System.Drawing.Color.FromArgb(60, System.Drawing.Color.Orange));
+            graphics.DrawFrame(rect, System.Drawing.Color.Orange, 2);
+        }
+
+        foreach (var rect in Covered(gc))
+            graphics.DrawFrame(rect, System.Drawing.Color.MediumPurple, 2);
+
+        foreach (var rect in Placement.Buttons(gc))
+            graphics.DrawFrame(rect, System.Drawing.Color.Cyan, 2);
+
+        graphics.DrawTextWithBackground(_drawnCursorVerdict.Text, new Vector2(cursor.X + 24f, cursor.Y + 24f),
+            _drawnCursorVerdict.Clear ? System.Drawing.Color.LimeGreen : System.Drawing.Color.Red,
+            System.Drawing.Color.FromArgb(200, 0, 0, 0));
+    }
+
+    /// <summary>How long DrawClickBlockers keeps its verdicts, in milliseconds.</summary>
+    private const long DrawnVerdictsRefreshMs = 250;
+
+    private static readonly List<(RectangleF Rect, bool Blocks)> _drawnVerdicts = [];
+    private static (bool Clear, string Text) _drawnCursorVerdict = (true, "");
+    private static long _drawnVerdictsAt = -1;
+
+    /// <summary>
+    /// Every visible element below the interface, to HoverDepth levels, that detects hover, one line each: its path of
+    /// child indices from IngameUi, its rectangle, text and texture, and Allowed's verdict, with layers and elements
+    /// with no area marked as left out. The subtrees HoverTargets skips are named and not walked. For the dump.
+    /// </summary>
+    internal static List<string> DescribeClickTestElements(GameController gc, int limit)
+    {
+        var lines = new List<string>();
+        var ui = Safe.Read(gc, static g => (Element)g.IngameState.IngameUi, null);
+        var window = Safe.Read(gc, static g => g.Window.GetWindowRectangle(), default);
+
+        if (ui == null || window.Width <= 0f || window.Height <= 0f)
+            return lines;
+
+        var layer = window.Width * window.Height * 0.6f;
+        var skipped = HoverSkipped(gc);
+
+        void Walk(Element at, string path, int depth)
+        {
+            if (depth > HoverDepth)
+                return;
+
+            var kids = Safe.Kids(at);
+
+            for (var i = 0; kids != null && i < kids.Count && lines.Count < limit; i++)
+            {
+                var kid = kids[i];
+
+                if (kid == null || !Safe.Read(kid, static e => e.IsVisibleLocal, false))
+                    continue;
+
+                var here = path.Length == 0 ? $"{i}" : $"{path},{i}";
+
+                if (skipped.Contains(Safe.Read(kid, static e => (long)e.Address, 0L)))
+                {
+                    lines.Add($"  [{here}] not walked: the ground labels, or the chat while it is shut");
+
+                    continue;
+                }
+
+                if (DetectsHover(kid))
+                {
+                    var rect = Safe.Read(kid, static e => e.GetClientRectCache, default);
+                    var text = (Safe.Read(kid, static e => e.Text, null) ?? "").Trim();
+                    var texture = Safe.Read(kid, static e => e.TextureName, null) ?? "";
+                    var left = rect.Width <= 0f || rect.Height <= 0f ? "no area" : rect.Width * rect.Height >= layer ? "a layer" : "";
+                    var verdict = left.Length == 0 ? Allowed(gc, kid) : (Allowed: true, Why: "");
+
+                    lines.Add($"  [{here}] ({rect.X:0},{rect.Y:0} {rect.Width:0}x{rect.Height:0})" +
+                              $" kids {Safe.Read(kid, static e => (int)e.ChildCount, 0)}" +
+                              (text.Length > 0 ? $" \"{(text.Length > 40 ? text[..40] : text)}\"" : "") +
+                              (texture.Length > 0 ? $" texture {System.IO.Path.GetFileNameWithoutExtension(texture)}" : "") +
+                              (left.Length > 0
+                                  ? $" - left out, {left}"
+                                  : $" - {(verdict.Allowed ? "passes" : "blocks")}: {verdict.Why}"));
+                }
+
+                Walk(kid, here, depth + 1);
+            }
+        }
+
+        Walk(ui, "", 0);
+
+        return lines;
     }
 
     /// <summary>
@@ -808,7 +1245,6 @@ internal static class Panels
 
         return (false, "not a ground label");
     }
-
     /// <summary>
     /// Whether the game is lighting this element, or a close ancestor, under the pointer.
     ///
@@ -834,11 +1270,12 @@ internal static class Panels
     /// <summary>
     /// The individual controls that always take a click, named outright.
     ///
-    /// **A model of what is painted cannot answer this, and seventeen dumps proved it.** The charm
-    /// slots, the skill slots, the flask buttons and the detonator's own buttons all report no
-    /// texture, no background and no text - so the walk goes straight through them and calls the
-    /// ground behind them clear. The game disagrees: park the cursor on any of them and UIHover
-    /// names it, which is the client saying a click there belongs to the interface.
+    /// **A model of what is painted cannot answer this.** In 0.5 the charm slots, the skill slots, the flask buttons
+    /// and the detonator's own buttons all reported no texture, no background and no text, so the walk went straight
+    /// through them and called the ground behind them clear, while UIHover named them with the cursor parked on each.
+    /// In 1.0 a skill slot holding a skill and a charm's icon carry the icon as a texture, but an empty skill slot
+    /// (SkillBar [1]), the two 66x39 elements at GameUI [8,2] and [10,8] and the detonator's panel still report none
+    /// (dump 2026-12-17 16:27:21).
     ///
     /// UIHover only answers for where the cursor already is, which is no use for deciding where to
     /// send it. So these are written down instead.
@@ -850,43 +1287,88 @@ internal static class Panels
     /// time was that the spaces around them can be clicked. Each entry resolves to its own element
     /// and contributes only that element's rectangle.
     ///
-    /// **This is indices into a live tree, so it is fragile by construction** - a patch that inserts
-    /// one child anywhere above these shifts them all, and a wrong index silently blocks the wrong
-    /// rectangle or nothing at all. That is the trade being made deliberately: a false refusal costs
-    /// a spot, while a click into the skill bar fires a skill. See Furnishings, which reports what
-    /// each path resolved to so a shift shows up in a dump rather than in the game.
+    /// **Each path starts at an element ExileCore2 names, not at the interface root.** The 1.0 client moved the bottom
+    /// bar from IngameUi[96] to [102] and each container in it one place on: the flask panel from [7,8] to [8,8], the
+    /// skill bar from [9,11] to [10,11], the detonator from [9,16,1] to [10,17,1]. Every path from the root then
+    /// resolved nothing, in every dump from 2026-12-13 to 2026-12-17. ExileCore2's GameUI, GameUI.FlaskPanel, SkillBar
+    /// and ExpeditionDetonatorElement had followed the move (dump 16:27:21), so a path below one of them survives a
+    /// patch once ExileCore2 has caught up with it.
+    ///
+    /// **This is still indices into a live tree below those**, so a patch that inserts a child inside the bar shifts
+    /// them, and a wrong index blocks the wrong rectangle or nothing at all. A false refusal costs a spot, while a click
+    /// into the skill bar fires a skill. See Furnishings, which reports what each path resolved to so a shift shows up
+    /// in a dump rather than in the game.
     /// </summary>
-    private static readonly int[][] Furniture =
+    private static readonly (FurnitureAnchor Anchor, int[] Path)[] Furniture =
+    [
+        // A 66x39 element at (555,1286) above the flasks, no texture. 0.5's [96,7,2], named there as the flask button,
+        // moved with the rest of the bar; what it does in 1.0 is not established.
+        (FurnitureAnchor.GameUi, [8, 2]),
+
+        // The three charm icons, ThawingCharm, StoneCharm and DousingCharm in dump 16:27:21. 0.5's [96,7,8,2..4,2].
+        (FurnitureAnchor.FlaskPanel, [2, 2]),
+        (FurnitureAnchor.FlaskPanel, [3, 2]),
+        (FurnitureAnchor.FlaskPanel, [4, 2]),
+
+        // A 66x39 element at (1940,1286) beside the skill bar, no texture. 0.5's [96,9,8].
+        (FurnitureAnchor.GameUi, [10, 8]),
+
+        // Slots 0 to 7 of the skill bar, 58x58 each in two rows. Slots 8 to 12 read invisible in dump 16:27:21.
+        (FurnitureAnchor.SkillBar, [0]),
+        (FurnitureAnchor.SkillBar, [1]),
+        (FurnitureAnchor.SkillBar, [2]),
+        (FurnitureAnchor.SkillBar, [3]),
+        (FurnitureAnchor.SkillBar, [4]),
+        (FurnitureAnchor.SkillBar, [5]),
+        (FurnitureAnchor.SkillBar, [6]),
+        (FurnitureAnchor.SkillBar, [7]),
+
+        // The detonator's own controls: the panel holding the placement toggle, 142x128, and the undo button on top of
+        // it, 51x50. See Detonator.ToggleExplosivePlacementButtonPath for how the 1.0 panel was read.
+        (FurnitureAnchor.Detonator, [1, 0]),
+        (FurnitureAnchor.Detonator, [1, 0, 0, 1]),
+
+        // Not carried over: 0.5's [96,6,3], a charm slot. After the move it is GameUI [7,3], one of five 56x56
+        // elements reading invisible at (751,1299), and the charms are in the flask panel in 1.0.
+    ];
+
+    /// <summary>The element ExileCore2 names that a Furniture path starts from.</summary>
+    private enum FurnitureAnchor
     {
-        // The charm slot that was sampled. Its neighbours sit under 96->6 beside it; only this one
-        // was ever dumped, so only this one is claimed.
-        [96, 6, 3],
+        GameUi,
+        FlaskPanel,
+        SkillBar,
+        Detonator,
+    }
 
-        // The left cluster: the flask button and the three slots below it that were sampled.
-        [96, 7, 2],
-        [96, 7, 8, 2, 2],
-        [96, 7, 8, 3, 2],
-        [96, 7, 8, 4, 2],
-
-        // The right cluster: the button beside the skill bar, then the bar's own slots.
-        [96, 9, 8],
-
-        // Slots 0 to 7 of the skill bar. Six of the eight were sampled - 0, 2, 3, 5, 6 and 7 - and
-        // the two that were not are the same control at the same size in the same row, so they are
-        // included rather than left as the one gap in a bar the cursor must not cross.
-        [96, 9, 11, 0],
-        [96, 9, 11, 1],
-        [96, 9, 11, 2],
-        [96, 9, 11, 3],
-        [96, 9, 11, 4],
-        [96, 9, 11, 5],
-        [96, 9, 11, 6],
-        [96, 9, 11, 7],
-
-        // The detonator's own controls: the placement toggle, and the revert button on top of it.
-        [96, 9, 16, 1, 0],
-        [96, 9, 16, 1, 0, 0, 1],
+    /// <summary>The element a Furniture path starts from, or null when ExileCore2 cannot read it.</summary>
+    private static Element FurnitureAnchorElement(GameController gc, FurnitureAnchor anchor) => anchor switch
+    {
+        FurnitureAnchor.GameUi => Safe.Read(gc, static g => (Element)g.IngameState.IngameUi.GameUI, null),
+        FurnitureAnchor.FlaskPanel => Safe.Read(gc, static g => g.IngameState.IngameUi.GameUI.FlaskPanel, null),
+        FurnitureAnchor.SkillBar => Safe.Read(gc, static g => (Element)g.IngameState.IngameUi.SkillBar, null),
+        FurnitureAnchor.Detonator => Safe.Read(gc, static g => (Element)g.IngameState.IngameUi.ExpeditionDetonatorElement, null),
+        _ => null,
     };
+
+    /// <summary>
+    /// Each Furniture control with the element it resolves to, null where it does not. Each anchor is read once.
+    /// </summary>
+    internal static List<(string Name, Element Element)> FurnitureElements(GameController gc)
+    {
+        var anchors = new Dictionary<FurnitureAnchor, Element>();
+        var found = new List<(string Name, Element Element)>(Furniture.Length);
+
+        foreach (var (anchor, path) in Furniture)
+        {
+            if (!anchors.TryGetValue(anchor, out var from))
+                anchors[anchor] = from = FurnitureAnchorElement(gc, anchor);
+
+            found.Add(($"{anchor}->{string.Join("->", path)}", from == null ? null : Resolve(from, path)));
+        }
+
+        return found;
+    }
 
     /// <summary>
     /// Whether a point is on a piece of that furniture.
@@ -899,7 +1381,7 @@ internal static class Panels
     {
         Snapshot(gc);
 
-        return Inside(_furniture, at);
+        return Covers(_furniture, at);
     }
 
     /// <summary>
@@ -962,7 +1444,6 @@ internal static class Panels
         _furnished = true;
         _snapped = Frame.Number;
         _furniture.Clear();
-        _panels.Clear();
 
         var ui = Safe.Read(gc, static g => (Element)g.IngameState.IngameUi, null);
 
@@ -972,10 +1453,8 @@ internal static class Panels
         if (BuffBarRect(ui) is { Width: > 0f, Height: > 0f } buffs)
             _furniture.Add(buffs);
 
-        foreach (var path in Furniture)
+        foreach (var (_, element) in FurnitureElements(gc))
         {
-            var element = Resolve(ui, path);
-
             if (element == null || !Safe.Read(element, static e => e.IsVisible, false))
                 continue;
 
@@ -983,29 +1462,6 @@ internal static class Panels
 
             if (rect.Width > 0f && rect.Height > 0f)
                 _furniture.Add(rect);
-        }
-
-        var kids = Safe.Kids(ui);
-
-        if (kids == null)
-            return;
-
-        foreach (var kid in kids)
-        {
-            if (kid == null || !Safe.Read(kid, static e => e.IsVisible, false))
-                continue;
-
-            var rect = Safe.Read(kid, static e => e.GetClientRectCache, default(RectangleF));
-
-            if (rect.Width <= 0f || rect.Height <= 0f)
-                continue;
-
-            _panels.Add(rect);
-
-            var window = Safe.Read(gc, static g => g.Window.GetWindowRectangle(), default(RectangleF));
-
-            if (window.Width > 0f && rect.Width * rect.Height >= window.Width * window.Height * 0.6f)
-                Wide++;
         }
     }
 
@@ -1213,20 +1669,6 @@ internal static class Panels
 
     private static long _clearOfPanelsAt = -10000;
 
-    /// <summary>Whether a point falls in any of these. See Snapshot.</summary>
-    private static bool Inside(List<RectangleF> rects, Vector2 at)
-    {
-        for (var i = 0; i < rects.Count; i++)
-        {
-            var rect = rects[i];
-
-            if (at.X >= rect.Left && at.X <= rect.Right && at.Y >= rect.Top && at.Y <= rect.Bottom)
-                return true;
-        }
-
-        return false;
-    }
-
     /// <summary>What Covered last gathered, and the frame it gathered it on. See Covered.</summary>
     private static readonly List<RectangleF> _covered = new();
 
@@ -1234,7 +1676,6 @@ internal static class Panels
 
     private static readonly List<RectangleF> _furniture = new();
 
-    private static readonly List<RectangleF> _panels = new();
 
     /// <summary>
     /// Throws away the gathered rectangles, so the next question reads the interface again.
@@ -1250,11 +1691,12 @@ internal static class Panels
         _furnished = false;
         _coveredAt = -1;
         _furniture.Clear();
-        _panels.Clear();
         _covered.Clear();
+        _hoverTargets.Clear();
+        _hoverTargetsAt = -1;
+        _restingHoverTargets.Clear();
+        _restingGathered = false;
         Walked = 0;
-        Culled = 0;
-        Wide = 0;
     }
 
     private static int _snapped = -1;
@@ -1278,24 +1720,8 @@ internal static class Panels
     /// </summary>
     public static int Keeping { get; set; } = 100;
 
-    /// <summary>
-    /// How many point questions ended in a tree walk, and how many the cull answered.
-    ///
-    /// **A cull that never fires looks exactly like one that works.** The rect list it tests
-    /// against is the top level children of the interface, and if those are mostly containers the
-    /// size of the screen then every point is inside one and nothing is culled - which is a thing
-    /// to know rather than to assume. Printed by the dump beside the frame table.
-    /// </summary>
+    /// <summary>How many fresh point questions reached HoverTargetAt. Printed by the dump.</summary>
     public static int Walked { get; private set; }
-
-    /// <summary>And how many never reached it. See Walked.</summary>
-    public static int Culled { get; private set; }
-
-    /// <summary>How many of the snapshot's rectangles are big enough to cover most of the screen.</summary>
-    public static int Wide { get; private set; }
-
-    /// <summary>How many rectangles the cull tests against at all. See Walked.</summary>
-    public static int Rects => _panels.Count;
 
     /// <summary>What each named path resolved to, so a shifted index is visible. See Furniture.</summary>
     public static string Furnishings(GameController gc)
@@ -1309,10 +1735,8 @@ internal static class Panels
         var found = 0;
         var area = 0f;
 
-        foreach (var path in Furniture)
+        foreach (var (where, element) in FurnitureElements(gc))
         {
-            var element = Resolve(ui, path);
-            var where = string.Join("->", path);
 
             // Only the failures are named. Sixteen healthy rectangles is a wall of text nobody
             // reads; one missing index is the thing worth seeing, and it is what a game patch does.
@@ -1510,7 +1934,7 @@ internal static class Panels
         var (allowed, why) = Allowed(g, hover);
 
         return $"[{Path(hover)}] ({rect.X:0},{rect.Y:0} {rect.Width:0}x{rect.Height:0}) " +
-               $"visible={hover.IsVisible} lit={Interactive(hover)} ({why})" +
+               $"visible={hover.IsVisible} lit={Interactive(hover)} detectsHover={DetectsHover(hover)} ({why})" +
                (text.Length > 0 ? $" \"{text}\"" : "") +
                (allowed ? "  -> clicks go through it" : "  -> blocks a placement");
     }, "unreadable");

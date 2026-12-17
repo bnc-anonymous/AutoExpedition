@@ -6238,6 +6238,19 @@ public class DebugSettings
     public ToggleNode DrawCombinationClickAreas { get; set; } = new ToggleNode(false);
 
     /// <summary>
+    /// Draws what the placement run refuses to click through, coloured by the test that refuses it, and writes at the
+    /// cursor the run's verdict for that point. Drawn whatever Enable debug mode says. See Panels.DrawClickBlockers.
+    /// </summary>
+    [Menu("Draw click blockers",
+        "Draws what a placement click is refused through:\n" +
+        "red - interface that detects hover and would take the click;\n" +
+        "green frame - interface that detects hover and a click passes through,\n" +
+        "such as an enemy health bar with no rare monster alive;\n" +
+        "orange - bottom bar controls and the buff bar; purple frame - panels; cyan frame - remnant buttons.\n" +
+        "At the cursor: whether a placement click there would be refused, and why.")]
+    public ToggleNode DrawClickBlockers { get; set; } = new ToggleNode(false);
+
+    /// <summary>
     /// The button that draws the edge points toward neighbours, and the edge point step beside it. Worked out on
     /// the tick after the press, from the markers, the reach and the ground, so it needs no plan. See
     /// Planner.ComputeEdgePointsForDrawing.

@@ -176,13 +176,22 @@ internal sealed class Placement
 
     /// <summary>
     /// The word a stop is said with, once this press has placed something: a next spot under the interface is then the
-    /// ordinary end of a press, as an off-screen one is, and nothing is shown: the spot is drawn yellow, not yet
+    /// ordinary end of a press, as an off-screen one is, and nothing is shown while the spot is drawn yellow, not yet
     /// placeable, which already says it. A press that placed one explosive and found the next under the buff bar raised
     /// a red "Unclickable" at the cursor (2026-10-12). A press that placed nothing keeps the warning: the press did
     /// nothing, and the player needs to know why. See CursorWarning.Unshown.
+    ///
+    /// **Only while the drawing says it.** The spot's colour comes from the test without the hover list (Panels.Blocked
+    /// not fresh: the bar's controls and the named panels), and the run refuses on the one with it. A next spot under a
+    /// map content icon in the map objectives was drawn green, the run stopped after one explosive, and nothing said
+    /// why (dump 2026-12-17 17:18:27). So the warning, framed on what is in the way, is kept whenever that test reads
+    /// the spot as clear.
     /// </summary>
-    private string AfterPlacing(GameController gc, string word) =>
-        word == Obscured && Safe.Read(() => Detonator.Info(gc).PlacedExplosiveCount, 0) > _placedAtPress ? NextSpotCovered : word;
+    private string AfterPlacing(GameController gc, string word, Vector2 at) =>
+        word == Obscured && Safe.Read(() => Detonator.Info(gc).PlacedExplosiveCount, 0) > _placedAtPress &&
+        at != Vector2.Zero && (Panels.Blocked(gc, at) || Panels.Covers(Buttons(gc), at))
+            ? NextSpotCovered
+            : word;
 
     /// <summary>A stop after placing, with the next spot under the interface. Shown nowhere. See AfterPlacing.</summary>
     private const string NextSpotCovered = "Next spot covered";
@@ -434,6 +443,13 @@ internal sealed class Placement
     {
         // A press is a new attempt, so the last one's warning comes down. See CursorWarning.
         CursorWarning.Clear();
+
+        // Nought landed, which is what the press starts from: _landed still holds the last press's count here.
+        _stepTimeline.Clear();
+        _stepTimeline.Add((DateTime.UtcNow, "pressed", 0));
+        _landedAt = DateTime.MinValue;
+        _tapDue = false;
+        _actionKey = Safe.Read(() => settings.ActionHotkey.Value.Key, Keys.None) & Keys.KeyCode;
 
         _game = gc;
         _planning = planning;
@@ -702,6 +718,14 @@ internal sealed class Placement
         _valuation = valuation;
 
         NoteCharacterPosition(gc);
+
+        if (_step != Step.Idle)
+        {
+            NoteCircleChange(gc);
+
+            if (!_modeOnSinceTap && Detonator.Placing(gc))
+                _modeOnSinceTap = true;
+        }
 
         // Before anything else, including the idle check: an identity that outlives its window is
         // the one way this can answer for a window it did not open. See Opened.
@@ -972,7 +996,10 @@ internal sealed class Placement
                 return;
 
             case Step.Moving:
-                if (_input.Arrived())
+                TapWhenDue(gc, settings);
+
+                // A tap the input refused ends the run. See Sent.
+                if (_step == Step.Moving && _input.Arrived())
                     Wait(Step.Checking);
 
                 return;
@@ -1756,9 +1783,9 @@ internal sealed class Placement
             return;
         }
 
-        if (Panels.Covers(Panels.Covered(gc), at))
+        if (Panels.CoveringRect(Panels.Covered(gc), at) is { Width: > 0f } panel)
         {
-            Give("Unclickable", "the next spot is behind a panel - move the camera and press again");
+            Give("Unclickable", "the next spot is behind a panel - move the camera and press again", panel);
 
             return;
         }
@@ -1831,7 +1858,7 @@ internal sealed class Placement
     {
         var fromLast = FromLastExplosive(gc);
 
-        if (Detonator.Showing(gc))
+        if (Detonator.Showing(gc) && !LandedRecently())
         {
             Aim(gc, settings);
 
@@ -1856,15 +1883,57 @@ internal sealed class Placement
 
         // Before the key, not after it. Arming for a spot that cannot be aimed at only flashes the
         // circle on and straight back off again.
-        if (!Reachable(gc, out _, out var word, out var why))
+        if (!Reachable(gc, out var refusedAt, out var word, out var why, out var area))
         {
-            Give(AfterPlacing(gc, word), why);
+            Give(AfterPlacing(gc, word, refusedAt), why, area);
 
             return;
         }
 
-        // The game's own toggle, tapped rather than clicked. The detonator element does carry a
-        // toggle button, but a key is one send against a move plus a click, and it cannot miss.
+        // **The move first, and the key on the way.** The key used to go out the moment the explosive count rose, with
+        // the move after the circle showed. The game turns placement mode off after each explosive, and in a press of 5
+        // (dump 2026-12-17 17:27:16) about 1.1 s of 3.2 went on the key: twice the circle never came and the 400 ms of
+        // Tapped ran out before a second tap, and three times it showed and was gone again when the cursor arrived.
+        // **[suspected]** A key sent before the game has turned the mode off toggles it off itself. Sent during the
+        // move, the key waits for the mode to read off, and the time the circle takes to show is spent moving. See
+        // TapWhenDue.
+        _tapDue = true;
+        MoveToSpot(gc);
+        TapWhenDue(gc, settings);
+    }
+
+    /// <summary>
+    /// Sends the placement key while the cursor moves to the spot, once it is due:
+    /// - no explosive landed in the last ModeOffCeiling: at once;
+    /// - one did: once the cursor is half way, or has arrived, and the game reads placement mode off
+    ///   (Detonator.Placing);
+    /// - ModeOffCeiling after the landing, whatever the mode reads.
+    ///
+    /// The game's own toggle, tapped rather than clicked: the detonator element carries a toggle button, but a key is
+    /// one send against a move plus a click, and it cannot miss. The key toggles the mode, so a key that arrives
+    /// before the game has turned it off after an explosive turns it off instead. See Arm.
+    /// </summary>
+    private void TapWhenDue(GameController gc, AutoExpeditionSettings settings)
+    {
+        if (!_tapDue)
+            return;
+
+        // **Not while the action key is down.** A press starts when the key goes down, and the key is often still down
+        // when the first tap is due. With the key a mouse side button (XButton1), the first explosive of a press had
+        // the mode come on 7 ms after the tap and go off 51 ms later with nothing sent, about 109 ms after the press
+        // (dump 2026-12-17 17:41:51). **[suspected]** Letting go of the button cancels placement mode. The timeline
+        // notes the key with the mode, which settles it.
+        if (ActionKeyDown())
+            return;
+
+        if (DateTime.UtcNow - _landedAt < ModeOffCeiling)
+        {
+            var halfway = _input.Arrived() || _input.Drift() <= _moveDistance / 2f;
+
+            if (!halfway || Detonator.Placing(gc))
+                return;
+        }
+
         var key = Safe.Read(() => settings.ToggleKey.Value.Key, Keys.V);
 
         // A refused tap leaves the circle down and the run waiting for it to appear, which reads
@@ -1872,11 +1941,63 @@ internal sealed class Placement
         if (!Sent(_input.Tap(key), $"the {key} keypress showing the placement circle"))
             return;
 
+        _tapDue = false;
         _armed = true;
         _key = key;
-        Wait(Step.Toggling, Tapped);
-        Say("Arming", $"showing the placement circle with {key}");
+        _tappedAt = DateTime.UtcNow;
+        _modeOnSinceTap = false;
+        NoteStep($"  tapped {key}:{CircleSaid(gc)}");
     }
+
+    /// <summary>Whether the action key is down now, read from Windows as AutoExpedition reads it. See TapWhenDue.</summary>
+    private bool ActionKeyDown() =>
+        _actionKey != Keys.None && (GetAsyncKeyState((int)_actionKey) & 0x8000) != 0;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
+
+    /// <summary>The action key's own key, without modifiers, read at the press. See ActionKeyDown.</summary>
+    private Keys _actionKey = Keys.None;
+
+    /// <summary>Whether the game has read placement mode on since the last tap. See Check.</summary>
+    private bool _modeOnSinceTap;
+
+    /// <summary>
+    /// How long a tap has for the game to read placement mode on before it counts as not taken. Chosen by the user. In
+    /// dump 2026-12-17 17:41:51 the mode read on 7 to 18 ms after each of 6 taps, which is the first or second tick
+    /// after it. The game's frame rate is not read, and a game running slower than about 20 frames a second could take
+    /// longer; a second tap then toggles the mode back off, and the next check taps again. See Check.
+    /// </summary>
+    private static readonly TimeSpan TapTakesWithin = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>
+    /// How long after an explosive lands the key waits for the game to read placement mode off before going anyway.
+    /// A ceiling on a wait for the mode, not a delay: the key goes as soon as the mode reads off and the cursor is half
+    /// way. Chosen, not measured. In the press of 5 in dump 2026-12-17 17:27:16, a tap about 60 ms after a landing
+    /// worked and stayed twice, and failed or was undone three times. The timeline's mode entries will say how long
+    /// the game takes.
+    /// </summary>
+    private static readonly TimeSpan ModeOffCeiling = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>
+    /// Whether an explosive landed within ModeOffCeiling. The circle is then taken as down whatever the indicator
+    /// shows: the game turns placement mode off after each explosive. After explosives 1 and 4 of a press of 5 (dump
+    /// 2026-12-17 17:27:16), a key sent at the landing had the circle reading up 61 and 53 ms later, and it was gone
+    /// when the cursor arrived. See Arm and Aim.
+    /// </summary>
+    private bool LandedRecently() => DateTime.UtcNow - _landedAt < ModeOffCeiling;
+
+    /// <summary>Whether the placement key is still to go out on this move. See TapWhenDue.</summary>
+    private bool _tapDue;
+
+    /// <summary>When the placement key last went out. See Check.</summary>
+    private DateTime _tappedAt = DateTime.MinValue;
+
+    /// <summary>When the last explosive of this press landed. See TapWhenDue.</summary>
+    private DateTime _landedAt = DateTime.MinValue;
+
+    /// <summary>How far the cursor had to go when the move began, in client pixels. See TapWhenDue.</summary>
+    private float _moveDistance;
 
     /// <summary>
     /// How far the player stands from the last explosive down, or from the detonator before any is, in grid.
@@ -2355,9 +2476,23 @@ internal sealed class Placement
         {
             // Named, because "something is in the way" and "a buff icon is in the way" lead to
             // completely different next moves - wait, or step sideways.
-            why = Panels.Why(gc, point) + pointing;
+            why = Panels.Why(gc, point, fresh: false) + pointing;
 
             return Note(false, why, record);
+        }
+
+        // **And the buttons on remnants' labels**, which the run refuses on (RefusalAtScreenPoint) and Panels.Blocked
+        // leaves out: the hover list skips the ground labels, and a chore aims at these buttons through Exposed, which
+        // asks Panels.Blocked. Without them a ring over a Runeshape Combinations button stayed green.
+        using (Spent.On("Ready/RemnantButtons"))
+        {
+            if (Panels.CoveringRect(Buttons(gc), point) is { Width: > 0f } button)
+            {
+                why = $"BLOCKED by a button on a remnant's label at ({button.X:0},{button.Y:0} {button.Width:0}x{button.Height:0})" +
+                      pointing;
+
+                return Note(false, why, record);
+            }
         }
 
         return Note(true, "", record);
@@ -2424,6 +2559,7 @@ internal sealed class Placement
     private void Landed()
     {
         _landed++;
+        _landedAt = DateTime.UtcNow;
         _justPlaced = _expect;
         _declined = 0;
         _armed = false;
@@ -3544,7 +3680,7 @@ internal sealed class Placement
         return Panels.Covers(covered, middle)
             ? $"its label at ({rect.X:0},{rect.Y:0} {rect.Width:0}x{rect.Height:0}) is under a panel this plugin knows, at ({middle.X:0},{middle.Y:0})"
             : $"its label at ({rect.X:0},{rect.Y:0} {rect.Width:0}x{rect.Height:0}) is under the interface at ({middle.X:0},{middle.Y:0}): " +
-              Panels.Why(gc, middle);
+              Panels.Why(gc, middle, fresh: false);
     }
 
     /// <summary>
@@ -4726,8 +4862,33 @@ internal sealed class Placement
         // The mode can drop between aiming and arriving - the game takes it away when an explosive
         // lands, and the player can toggle it themselves. Without the circle there is nothing to
         // check against, so put it back rather than measuring nothing.
+        //
+        // A key still to go, or gone too recently for the circle to have shown, is waited for: tapping again would
+        // toggle the mode back off. See TapWhenDue.
         if (!Detonator.Showing(gc))
         {
+            if (_tapDue)
+            {
+                TapWhenDue(gc, settings);
+
+                return;
+            }
+
+            // **Decided by the mode, not by a wait.** In dump 2026-12-17 17:41:51 the mode read on 7 to 18 ms after
+            // each tap and the circle 17 to 36 ms after the mode. A mode that came on after the tap and is off again was
+            // cancelled, so the key goes again at once. That run had waited out the 400 ms of Tapped first, the pause
+            // after the cursor arrived at the first spot.
+            var sinceTap = DateTime.UtcNow - _tappedAt;
+            var placing = Detonator.Placing(gc);
+
+            // Taken, and the circle on its way. Tapped bounds a mode that is on with no circle.
+            if (placing && sinceTap < Tapped)
+                return;
+
+            // Not taken yet. See TapTakesWithin.
+            if (!placing && !_modeOnSinceTap && sinceTap < TapTakesWithin)
+                return;
+
             Arm(gc, settings);
 
             return;
@@ -5050,7 +5211,7 @@ internal sealed class Placement
             // Says WHAT it saw, because "something in the interface" sends you to a dump to find
             // out which of a hundred elements it meant - and the answer is one line the game can
             // hand over right now.
-            Give(Obscured, "a click would hit " + Panels.Describe(gc) + " - move the camera");
+            Give(Obscured, "a click would hit " + Panels.Describe(gc) + " - move the camera", Panels.Hovered(gc));
 
             return;
         }
@@ -5199,16 +5360,16 @@ internal sealed class Placement
     /// </summary>
     private void Aim(GameController gc, AutoExpeditionSettings settings)
     {
-        if (!Detonator.Showing(gc))
+        if (!Detonator.Showing(gc) || LandedRecently())
         {
             Arm(gc, settings);
 
             return;
         }
 
-        if (!Reachable(gc, out var at, out var word, out var why))
+        if (!Reachable(gc, out var at, out var word, out var why, out var area))
         {
-            Give(AfterPlacing(gc, word), why);
+            Give(AfterPlacing(gc, word, at), why, area);
 
             return;
         }
@@ -5219,6 +5380,13 @@ internal sealed class Placement
         // A rect rather than a point, so ExileInput2 picks where in it to land the way it does for any
         // rect - wandering about the centre from one explosive to the next - and bounds its arrival
         // tolerance by the rect. See AimRect.
+        MoveToSpot(gc);
+    }
+
+    /// <summary>Sends the cursor into _aimRect, which Reachable has just worked out. See Aim and Arm.</summary>
+    private void MoveToSpot(GameController gc)
+    {
+        _moveDistance = Vector2.Distance(Autoloot.CursorOnScreen(gc), _aimRect.Center);
         _input.SetTolerance(12);
         _input.MoveTo(_aimRect);
         Wait(Step.Moving);
@@ -5252,10 +5420,11 @@ internal sealed class Placement
         return spot;
     }
 
-    private bool Reachable(GameController gc, out Vector2 at, out string word, out string why)
+    private bool Reachable(GameController gc, out Vector2 at, out string word, out string why, out RectangleF area)
     {
         word = "";
         why = "";
+        area = default;
 
         var camera = Safe.Read(gc, static g => g.IngameState.Camera, null);
 
@@ -5283,8 +5452,7 @@ internal sealed class Placement
             return false;
         }
 
-        // Edge, like every other test about a spot on the ground. See OnScreen's margin.
-        if (at == Vector2.Zero || !OnScreen(gc, at, Edge))
+        if (at == Vector2.Zero)
         {
             word = "Walk closer";
             why = "the next spot is off screen - walk towards it and press again";
@@ -5292,24 +5460,33 @@ internal sealed class Placement
             return false;
         }
 
+        (word, why, area) = RefusalAtScreenPoint(gc, at);
+
+        return word.Length == 0;
+    }
+
+    /// <summary>
+    /// Why a placement click at this point on screen would be refused, as the word the HUD shows, the sentence under it
+    /// and the rectangle of what would take the click, or two empty strings and an empty rectangle when it would not.
+    /// The tests Reachable makes once the aim is on screen, and what Debug > Draw click blockers writes at the cursor.
+    /// The rectangle is framed in red with the warning. See CursorWarning.
+    /// </summary>
+    internal static (string Word, string Why, RectangleF Area) RefusalAtScreenPoint(GameController gc, Vector2 at)
+    {
+        // Edge, like every other test about a spot on the ground. See OnScreen's margin.
+        if (!OnScreen(gc, at, Edge))
+            return ("Walk closer", "the next spot is off screen - walk towards it and press again", default);
+
         // A planned spot that projects under a panel must not be clicked: the click would land on
         // the panel, and the panel in that corner is the one holding the button that starts the
         // encounter. Refusing is the only safe answer.
-        if (Panels.Covers(Panels.Covered(gc), at))
+        if (Panels.CoveringRect(Panels.Covered(gc), at) is { Width: > 0f } panel)
+            return ("Unclickable", "the next spot is behind a panel - move the camera and press again", panel);
+
+        if (Panels.CoveringRect(Buttons(gc), at) is { Width: > 0f } button)
         {
-            word = "Unclickable";
-            why = "the next spot is behind a panel - move the camera and press again";
-
-            return false;
-        }
-
-        if (Panels.Covers(Buttons(gc), at))
-        {
-            word = "Unclickable";
-            why = "the next spot is under one of a remnant's buttons - move the camera so the " +
-                  "spot is clear, and press again";
-
-            return false;
+            return ("Unclickable", "the next spot is under one of a remnant's buttons - move the camera so the " +
+                                   "spot is clear, and press again", button);
         }
 
         // **And everything else the interface paints, which the two tests above do not cover.**
@@ -5328,14 +5505,9 @@ internal sealed class Placement
         // Fresh, because this is the decision to act. A stale "clear" here is the one error this
         // must not make. See Panels.Blocked.
         if (Panels.Blocked(gc, at, true))
-        {
-            word = Obscured;
-            why = "the next spot is under " + Panels.Blocker(gc, at) + " - move the camera";
+            return (Obscured, "the next spot is under " + Panels.Blocker(gc, at) + " - move the camera", Panels.BlockerRect(gc, at));
 
-            return false;
-        }
-
-        return true;
+        return ("", "", default);
     }
 
     /// <summary>
@@ -5355,9 +5527,17 @@ internal sealed class Placement
     /// Only labels belonging to expedition content are consulted, so the help icon on a ritual
     /// altar is not in this list and never was: a click goes through it into the world.
     /// </summary>
-    private static List<RectangleF> Buttons(GameController gc)
+    internal static List<RectangleF> Buttons(GameController gc)
     {
-        var found = new List<RectangleF>();
+        // **Once a frame.** The rings ask for every link on every frame (Panels.Blocked), and the labels move with the
+        // camera, so a frame's answer is the one worth keeping. A new list each frame, so no caller holds one that
+        // changes under it.
+        if (_buttonsAt == Frame.Number)
+            return _buttonsOfFrame;
+
+        _buttonsAt = Frame.Number;
+
+        var found = _buttonsOfFrame = new List<RectangleF>();
         var labels = Ground.Labels(gc);
 
         if (labels == null)
@@ -5395,6 +5575,9 @@ internal sealed class Placement
     }
 
     /// <summary>One element inside a label by its path of child indices, when it is drawn.</summary>
+    private static List<RectangleF> _buttonsOfFrame = [];
+    private static int _buttonsAt = -1;
+
     private static RectangleF Child(Element label, int[] path)
     {
         var at = label;
@@ -5501,12 +5684,12 @@ internal sealed class Placement
     private const string Obscured = "Unclickable";
 
     /// <summary>Says one thing two ways: a word for the HUD, a sentence for the debug line.</summary>
-    private void Say(string status, string detail = null)
+    private void Say(string status, string detail = null, RectangleF area = default)
     {
         // Not a word about moving on once this run has put an explosive down: the run stops at the edge of what it can
         // reach, and the player already knows the next spot is further on.
         if (!(_landed > 0 && MovingOn.Contains(status)))
-            CursorWarning.Show(status);
+            CursorWarning.Show(status, area);
 
         _status = status;
         _lingers = DateTime.UtcNow + Linger;
@@ -5589,7 +5772,8 @@ internal sealed class Placement
         return false;
     }
 
-    private void Give(string status, string detail = null)
+    /// <param name="area">The piece of interface that refused it, framed in red with the warning; empty for none.</param>
+    private void Give(string status, string detail = null, RectangleF area = default)
     {
         Last = (status, detail ?? "", DateTime.UtcNow);
 
@@ -5619,7 +5803,8 @@ internal sealed class Placement
 
         _input.Release();
         _step = Step.Idle;
-        Say(status, detail);
+        NoteStep($"ended: {status}");
+        Say(status, detail, area);
     }
 
     /// <summary>
@@ -5726,7 +5911,57 @@ internal sealed class Placement
     {
         _step = step;
         _deadline = DateTime.UtcNow + patience;
+        NoteStep(step);
     }
+
+    /// <summary>
+    /// The steps of the last press, each with when it began and how many explosives had landed by then, ending with the
+    /// word the run stopped on: where a run's time goes, for the dump. Begun again by each press; kept to
+    /// StepTimelineLength entries.
+    /// </summary>
+    internal IReadOnlyList<(DateTime At, string Step, int Landed)> StepTimeline => _stepTimeline;
+
+    private readonly List<(DateTime At, string Step, int Landed)> _stepTimeline = [];
+
+    private const int StepTimelineLength = 200;
+
+    private void NoteStep(Step step)
+    {
+        // The state said with the step, so the next change is noted against it rather than repeating it.
+        _circleNoted = CircleSaid(_game);
+        NoteStep($"{step}{_circleNoted}");
+    }
+
+    private void NoteStep(string step)
+    {
+        if (_stepTimeline.Count < StepTimelineLength)
+            _stepTimeline.Add((DateTime.UtcNow, step, _landed));
+    }
+
+    /// <summary>
+    /// Adds an entry to the timeline when placement mode (Detonator.Placing, the game's flag), the circle
+    /// (Detonator.Showing, the indicator entity) or the action key changes while a run is going. The two have been seen to disagree,
+    /// and a tap of the key toggles the mode whatever the circle shows. See Arm.
+    /// </summary>
+    private void NoteCircleChange(GameController gc)
+    {
+        var now = CircleSaid(gc);
+
+        if (now == _circleNoted)
+            return;
+
+        _circleNoted = now;
+        NoteStep($"  changed:{now}");
+    }
+
+    private string _circleNoted = "";
+
+    /// <summary>Placement mode, the circle and the action key, in a few words, for the timeline. See NoteCircleChange.</summary>
+    private string CircleSaid(GameController gc) =>
+        gc == null
+            ? ""
+            : $" [mode {(Detonator.Placing(gc) ? "on" : "off")}, circle {(Detonator.Showing(gc) ? "up" : "down")}" +
+              $"{(ActionKeyDown() ? ", action key down" : "")}]";
 
     /// <summary>The screen rect the cursor is sent into for the spot in hand. See AimRect.</summary>
     private RectangleF _aimRect;

@@ -2266,6 +2266,10 @@ public partial class AutoExpedition : BaseSettingsPlugin<AutoExpeditionSettings>
         using (Spent.On("Options.DrawCombinationClickAreas"))
             Options.DrawCombinationClickAreas(Graphics, GameController, Settings);
 
+        // Before the panel gate, since what it draws includes the panels. See DebugSettings.DrawClickBlockers.
+        using (Spent.On("Panels.DrawClickBlockers"))
+            Panels.DrawClickBlockers(Graphics, GameController, Settings);
+
 
         // Before the panel gate and the dig-site test: the stash and the inventory are panels, and tablets are rerolled
         // in a hideout. See Tablets.

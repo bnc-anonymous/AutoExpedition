@@ -1830,7 +1830,10 @@ internal static partial class Autoloot
                 if (underLabelsAllowed && path.Length == 0 && rect.Width > 0f && Placement.OnScreen(gc, rect.Center) &&
                     Safe.Read(of, static e => e.HasComponent<WorldItem>(), false) &&
                     Placement.ScreenOfItem(gc, of) is var lies && lies != Vector2.Zero && Placement.OnScreen(gc, lies) &&
-                    !Panels.Covers(covered, lies) && !Panels.Blocked(gc, lies, true))
+                    // The cheap test, which keeps the hover list from where the character last stood still: this scan
+                    // runs every ScanEvery in any map, and the fresh test gathers the whole list each frame it is asked
+                    // (about 1.3 ms and 2 MB). The click asks fresh at the cursor. See Panels.Blocked.
+                    !Panels.Covers(covered, lies) && !Panels.Blocked(gc, lies))
                 {
                     fromUnder.Add((of, path, id, name, lies, rank, away, price, Vector2.Distance(cursor, lies)));
                     fromUnderFacts.Add(new LootOrderFacts(rank, price, away, Vector2.Distance(cursor, lies)));
