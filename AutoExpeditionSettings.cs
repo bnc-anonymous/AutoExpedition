@@ -4669,6 +4669,16 @@ public class RemnantDisplaySettings
     [Menu("Show name under remnants not owned by you", "Names the player a remnant belongs to, under it,\n" +
                                                        "when that is not you. In a party only they can use it.")]
     public ToggleNode ShowNameUnderRemnantsNotOwnedByYou { get; set; } = new ToggleNode(true);
+
+    /// <summary>
+    /// On: each remnant's text on the minimap and the large map - socket count, reroll figure and highlighted runes, as
+    /// one block - goes above, right or left of its icon when under it would cover another remnant's text or icon. Off:
+    /// every block under its icon, wherever it lands. See Minimap.PlaceRemnantLabels.
+    /// </summary>
+    [Menu("Avoid overlapping minimap text", "Moves a remnant's text on the minimap and the large map above,\n" +
+                                            "right or left of its icon when under it would cover another\n" +
+                                            "remnant's text or icon. Off: always under the icon.")]
+    public ToggleNode AvoidOverlappingMinimapText { get; set; } = new ToggleNode(true);
 }
 
 /// <summary>
@@ -4939,7 +4949,10 @@ public class RerollDisplaySettings
     /// <summary>
     /// Each remnant's socket count written just under it on the minimap and the large map, in the propagating rune
     /// colour, so the big remnants can be picked out across the map. Remnants not yet spent; needs Draw plan on minimap.
-    /// In Rerolls beside the minimap reroll figure, which is drawn on the line below it. See Minimap.SocketCounts.
+    /// In Rerolls beside the minimap reroll figure, which is drawn on the line below it. Highlighted runes go on the line
+    /// below both; see PropagationDisplaySettings.HighlightOpulentOnMinimap. The lines go under the icon as one block,
+    /// which moves above, right or left of it where under would cover other text or another remnant's icon. See
+    /// Minimap.SocketCounts and Minimap.PlaceRemnantLabels.
     /// </summary>
     [Menu("Draw socket count on minimap", "Writes each remnant's socket count just under it on the minimap\n" +
                                           "and the large map. Needs Draw plan on minimap on.")]
@@ -5001,6 +5014,40 @@ public class PropagationDisplaySettings
     /// </summary>
     [Menu("Downstream duplicate colour")]
     public ColorNode DownstreamDuplicateColour { get; set; } = new ColorNode(Color.FromArgb(255, 255, 150, 50));
+
+    /// <summary>
+    /// "Opulent" written under each remnant that propagates it - a combination puts it in one of the remnant's
+    /// propagating slots - on the minimap and the large map, below the socket count and the reroll figure where those
+    /// are drawn; the block moves above, right or left of the icon where under would cover other text or another
+    /// remnant's icon. Opulent in an ordinary slot is not highlighted. Which combinations count is Highlight planned
+    /// runes only. Needs Draw plan on minimap. See Minimap.HighlightedRunes and Minimap.PlaceRemnantLabels.
+    /// </summary>
+    [Menu("Highlight Opulent on minimap", "Writes Opulent under each remnant that propagates it, on the\n" +
+                                          "minimap and the large map. Needs Draw plan on minimap on.")]
+    public ToggleNode HighlightOpulentOnMinimap { get; set; } = new ToggleNode(true);
+
+    /// <summary>
+    /// "Power" written under each remnant that propagates it, as HighlightOpulentOnMinimap. Matched by the rune's id, so a
+    /// Bait rune, which the game also names Power, is not highlighted. See Minimap.HighlightedRunes.
+    /// </summary>
+    [Menu("Highlight Power on minimap", "Writes Power under each remnant that propagates it, on the\n" +
+                                        "minimap and the large map. Needs Draw plan on minimap on.")]
+    public ToggleNode HighlightPowerOnMinimap { get; set; } = new ToggleNode(false);
+
+    /// <summary>
+    /// On: a highlighted rune is written only under a remnant the plan takes, and only when the combination the plan
+    /// takes there puts the rune in a propagating slot (Options.Solved). Off: under every remnant not yet spent where any
+    /// of its combinations puts the rune in a propagating slot, on every dig site in the scan. See
+    /// Minimap.HighlightedRunes.
+    /// </summary>
+    [Menu("Highlight planned runes only", "On: only remnants the plan takes, where the combination it takes\n" +
+                                          "propagates the rune.\n" +
+                                          "Off: every remnant with any combination propagating the rune.")]
+    public ToggleNode HighlightPlannedRunesOnly { get; set; } = new ToggleNode(true);
+
+    /// <summary>The text of Highlight Opulent on minimap and Highlight Power on minimap. Chosen.</summary>
+    [Menu("Highlighted rune colour")]
+    public ColorNode HighlightedRuneColour { get; set; } = new ColorNode(Color.FromArgb(255, 120, 220, 255));
 
     /// <summary>
     /// A ring around each rare monster carrying the Bond rune, at the range within which it can pass a modifier on

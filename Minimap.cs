@@ -373,19 +373,295 @@ internal static class Minimap
     }
 
     /// <summary>
-    /// Each remnant's socket count, written just under it on whichever map is up, in the propagating rune colour on a dark
-    /// background SocketCountPaddingPx wider than the number either side, so it reads over the map. Remnants not yet spent, with a socket count read. See
-    /// RerollDisplaySettings.DrawSocketCountOnMinimap.
+    /// Forgets the text queued beside remnants on the map last frame. Called once a frame before SocketCounts,
+    /// RollFigures and HighlightedRunes queue theirs; DrawRemnantLines places and draws it after them. See
+    /// QueueLineUnderRemnant.
+    /// </summary>
+    public static void StartRemnantLines()
+    {
+        RemnantLines.Clear();
+        RemnantLabels.Clear();
+        LabelOfRemnant.Clear();
+    }
+
+    /// <summary>
+    /// One remnant's lines of text on the map as one block - its socket count, reroll figure and highlighted runes, top
+    /// to bottom in the order they were queued - and where PlaceRemnantLabels put it.
+    /// </summary>
+    internal struct RemnantLabel
+    {
+        /// <summary>The remnant's place on the map in screen pixels, where the game draws its icon.</summary>
+        public Vector2 Icon;
+
+        /// <summary>The widest line's text plus TextPaddingPx either side, in pixels.</summary>
+        public float Width;
+
+        /// <summary>Every line's height added together, in pixels.</summary>
+        public float Height;
+
+        /// <summary>The block's top left corner, once placed.</summary>
+        public Vector2 Corner;
+
+        /// <summary>Which side of the icon the block was placed on.</summary>
+        public RemnantLabelSide Side;
+
+        /// <summary>
+        /// How many square pixels of other blocks and other remnants' icons the block still covers once placed: zero
+        /// unless every side was blocked, and then the least of the four.
+        /// </summary>
+        public float Overlap;
+    }
+
+    /// <summary>The sides of a remnant's icon its text can go on, in the order PlaceRemnantLabels tries them.</summary>
+    internal enum RemnantLabelSide
+    {
+        Below,
+        Above,
+        Right,
+        Left,
+    }
+
+    /// <summary>One line of text queued for a remnant's block, OffsetY down from the block's top. See RemnantLabel.</summary>
+    private readonly record struct RemnantLine(int Label, string Text, Color Colour, float OffsetY, Vector2 Size);
+
+    private static readonly List<RemnantLine> RemnantLines = new();
+
+    private static readonly List<RemnantLabel> RemnantLabels = new();
+
+    /// <summary>
+    /// Which block in RemnantLabels belongs to which remnant. Keyed by the target itself: the overlay's site list and the
+    /// scan's list hold the same objects.
+    /// </summary>
+    private static readonly Dictionary<Target, int> LabelOfRemnant = new();
+
+    /// <summary>
+    /// Queues one line of text for a remnant's block on the map, below any line already queued for it this frame.
+    /// Nothing is drawn until DrawRemnantLines, which needs every block's size to keep them apart.
+    /// </summary>
+    private static void QueueLineUnderRemnant(Graphics graphics, Target target, Vector2 at, string text, Color colour)
+    {
+        var size = graphics.MeasureText(text);
+
+        if (!LabelOfRemnant.TryGetValue(target, out var index))
+        {
+            index = RemnantLabels.Count;
+            RemnantLabels.Add(new RemnantLabel { Icon = at });
+            LabelOfRemnant[target] = index;
+        }
+
+        var label = RemnantLabels[index];
+
+        RemnantLines.Add(new RemnantLine(index, text, colour, label.Height, size));
+        label.Height += size.Y;
+        label.Width = MathF.Max(label.Width, size.X + 2f * TextPaddingPx);
+        RemnantLabels[index] = label;
+    }
+
+    /// <summary>
+    /// Places every block queued this frame with PlaceRemnantLabels and draws it. Each line on a dark background
+    /// TextPaddingPx wider than its text either side, so it reads over the map; the background is drawn here rather than
+    /// by DrawTextWithBackground, which ends at the text's edge, and a space either side was a character too wide. Lines
+    /// are centred in a block above or below the icon, and against the icon in a block beside it. With Avoid overlapping
+    /// minimap text off, every block goes under its icon. See RemnantDisplaySettings.AvoidOverlappingMinimapText.
+    /// </summary>
+    public static void DrawRemnantLines(Graphics graphics, AutoExpeditionSettings settings)
+    {
+        if (RemnantLabels.Count == 0)
+            return;
+
+        var avoidOverlap = settings.Display.Remnants.AvoidOverlappingMinimapText.Value;
+
+        PlaceRemnantLabels(RemnantLabels, avoidOverlap);
+        LastRemnantLabels = SummaryOfRemnantLabels(RemnantLabels, avoidOverlap);
+
+        using var clip = graphics.MapSurfaceClip();
+
+        foreach (var line in RemnantLines)
+        {
+            var label = RemnantLabels[line.Label];
+            var spare = label.Width - 2f * TextPaddingPx - line.Size.X;
+            var shift = label.Side switch
+            {
+                RemnantLabelSide.Right => 0f,
+                RemnantLabelSide.Left => spare,
+                _ => spare / 2f,
+            };
+            var corner = new Vector2(label.Corner.X + TextPaddingPx + shift, label.Corner.Y + line.OffsetY);
+
+            graphics.DrawBox(new ExileCore2.Shared.RectangleF(corner.X - TextPaddingPx, corner.Y,
+                line.Size.X + 2f * TextPaddingPx, line.Size.Y), RemnantLineBackground);
+            graphics.DrawText(line.Text, corner, line.Colour);
+        }
+    }
+
+    /// <summary>The background of every line DrawRemnantLines draws. Chosen.</summary>
+    private static readonly Color RemnantLineBackground = Color.FromArgb(170, 0, 0, 0);
+
+    /// <summary>
+    /// Puts each remnant's block of text on the first side of its icon - below, above, right, left - where it covers no
+    /// block already placed and no other remnant's icon. Where every side covers something, the side covering the
+    /// fewest square pixels, and the block's Overlap says how many. Without avoidOverlap every block goes below, as it
+    /// would with nothing near it, and Overlap still says what it covers. Each remnant's icon is taken to reach
+    /// TextClearOfIconPx from its position each way, the distance the text keeps from its own icon; the icon's real size
+    /// is not read.
+    ///
+    /// Blocks are placed from the top of the map down, then left to right. The order depends only on where the remnants
+    /// are relative to each other, so moving or zooming the map does not change it and a block does not jump between
+    /// sides as the player walks. Greedy: a block placed early keeps its side even where moving it would free a better
+    /// side for a later one.
+    ///
+    /// Internal and free of drawing so the offline harness can check it.
+    /// </summary>
+    internal static void PlaceRemnantLabels(List<RemnantLabel> labels, bool avoidOverlap)
+    {
+        PlacementOrder.Clear();
+
+        for (var i = 0; i < labels.Count; i++)
+            PlacementOrder.Add(i);
+
+        PlacementOrder.Sort((a, b) =>
+        {
+            var byY = labels[a].Icon.Y.CompareTo(labels[b].Icon.Y);
+
+            return byY != 0 ? byY : labels[a].Icon.X.CompareTo(labels[b].Icon.X);
+        });
+
+        PlacedBoxes.Clear();
+
+        foreach (var i in PlacementOrder)
+        {
+            var label = labels[i];
+            var bestSide = RemnantLabelSide.Below;
+            var bestBox = BoxBesideIcon(label, bestSide);
+            var bestOverlap = float.MaxValue;
+
+            for (var tried = 0; tried < (avoidOverlap ? RemnantLabelSides.Length : 1); tried++)
+            {
+                var side = RemnantLabelSides[tried];
+                var box = BoxBesideIcon(label, side);
+                var overlap = OverlapOfBox(box, labels, i);
+
+                if (overlap < bestOverlap)
+                {
+                    bestSide = side;
+                    bestBox = box;
+                    bestOverlap = overlap;
+                }
+
+                if (overlap <= 0f)
+                    break;
+            }
+
+            label.Side = bestSide;
+            label.Corner = bestBox.Min;
+            label.Overlap = bestOverlap;
+            labels[i] = label;
+            PlacedBoxes.Add(bestBox);
+        }
+    }
+
+    private static readonly RemnantLabelSide[] RemnantLabelSides =
+        [RemnantLabelSide.Below, RemnantLabelSide.Above, RemnantLabelSide.Right, RemnantLabelSide.Left];
+
+    private static readonly List<int> PlacementOrder = new();
+
+    private static readonly List<(Vector2 Min, Vector2 Max)> PlacedBoxes = new();
+
+    /// <summary>
+    /// Where a block goes on one side of its icon: TextClearOfIconPx from the icon's position, centred across it above
+    /// and below, centred along it to the right and left.
+    /// </summary>
+    private static (Vector2 Min, Vector2 Max) BoxBesideIcon(RemnantLabel label, RemnantLabelSide side)
+    {
+        var icon = label.Icon;
+        var min = side switch
+        {
+            RemnantLabelSide.Above => new Vector2(icon.X - label.Width / 2f, icon.Y - TextClearOfIconPx - label.Height),
+            RemnantLabelSide.Right => new Vector2(icon.X + TextClearOfIconPx, icon.Y - label.Height / 2f),
+            RemnantLabelSide.Left => new Vector2(icon.X - TextClearOfIconPx - label.Width, icon.Y - label.Height / 2f),
+            _ => new Vector2(icon.X - label.Width / 2f, icon.Y + TextClearOfIconPx),
+        };
+
+        return (min, min + new Vector2(label.Width, label.Height));
+    }
+
+    /// <summary>
+    /// How many square pixels of a box are covered by blocks already placed and by the icons of every remnant but its
+    /// own. See PlaceRemnantLabels.
+    /// </summary>
+    private static float OverlapOfBox((Vector2 Min, Vector2 Max) box, List<RemnantLabel> labels, int own)
+    {
+        var total = 0f;
+
+        foreach (var placed in PlacedBoxes)
+            total += AreaOfIntersection(box, placed);
+
+        for (var j = 0; j < labels.Count; j++)
+        {
+            if (j == own)
+                continue;
+
+            var icon = labels[j].Icon;
+            var reach = new Vector2(TextClearOfIconPx, TextClearOfIconPx);
+
+            total += AreaOfIntersection(box, (icon - reach, icon + reach));
+        }
+
+        return total;
+    }
+
+    private static float AreaOfIntersection((Vector2 Min, Vector2 Max) a, (Vector2 Min, Vector2 Max) b)
+    {
+        var width = MathF.Min(a.Max.X, b.Max.X) - MathF.Max(a.Min.X, b.Min.X);
+        var height = MathF.Min(a.Max.Y, b.Max.Y) - MathF.Max(a.Min.Y, b.Min.Y);
+
+        return width > 0f && height > 0f ? width * height : 0f;
+    }
+
+    /// <summary>
+    /// How the blocks of text beside remnants on the map were last placed, for the dump: whether Avoid overlapping
+    /// minimap text was on, how many blocks there were, how many went on each side, and how many still cover another
+    /// block or icon. All zero until the map has shown a remnant's text. See DrawRemnantLines.
+    /// </summary>
+    public static (bool AvoidOverlap, int Blocks, int Below, int Above, int Right, int Left, int Covering) LastRemnantLabels
+    {
+        get;
+        private set;
+    }
+
+    private static (bool, int, int, int, int, int, int) SummaryOfRemnantLabels(List<RemnantLabel> labels,
+        bool avoidOverlap)
+    {
+        int below = 0, above = 0, right = 0, left = 0, covering = 0;
+
+        foreach (var label in labels)
+        {
+            switch (label.Side)
+            {
+                case RemnantLabelSide.Above: above++; break;
+                case RemnantLabelSide.Right: right++; break;
+                case RemnantLabelSide.Left: left++; break;
+                default: below++; break;
+            }
+
+            if (label.Overlap > 0f)
+                covering++;
+        }
+
+        return (avoidOverlap, labels.Count, below, above, right, left, covering);
+    }
+
+    /// <summary>
+    /// Each remnant's socket count on whichever map is up, in the propagating rune colour: the first line of its block of
+    /// text, which goes under its icon unless that covers other text or another icon. Remnants not yet spent, with a
+    /// socket count read. See QueueLineUnderRemnant, PlaceRemnantLabels and RerollDisplaySettings.DrawSocketCountOnMinimap.
     /// </summary>
     public static void SocketCounts(Graphics graphics, GameController gc, AutoExpeditionSettings settings, List<Target> targets)
     {
         if (targets == null || !Showing(gc))
             return;
 
-        using var clip = graphics.MapSurfaceClip();
-
         var colour = (Color)settings.Display.Remnants.Propagation.PassColour;
-        var back = Color.FromArgb(170, 0, 0, 0);
 
         foreach (var target in targets)
         {
@@ -397,22 +673,16 @@ internal static class Minimap
             if (at == Vector2.Zero)
                 continue;
 
-            var text = target.Sockets.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var size = graphics.MeasureText(text);
-
-            // Under the remnant's own map icon, which the game draws at its position. The background drawn here rather
-            // than by DrawTextWithBackground, which ends at the digit's edge; a space either side was a character too wide.
-            var corner = new Vector2(at.X - size.X / 2f, at.Y + SocketCountBelowPx);
-
-            graphics.DrawBox(new ExileCore2.Shared.RectangleF(corner.X - SocketCountPaddingPx, corner.Y,
-                size.X + 2f * SocketCountPaddingPx, size.Y), back);
-            graphics.DrawText(text, corner, colour);
+            // Beside the remnant's own map icon, which the game draws at its position.
+            QueueLineUnderRemnant(graphics, target, at,
+                target.Sockets.ToString(System.Globalization.CultureInfo.InvariantCulture), colour);
         }
     }
 
     /// <summary>
-    /// Each remnant's reroll verdict, "+200 (30%)", written under it on whichever map is up, in the colour
-    /// Overlay.RollFigureColour gives and on the same background as the socket count: on the line below the count where one is drawn, in its place where not. The remnants Overlay.ShowsRollFigures picks for the
+    /// Each remnant's reroll verdict, "+200 (30%)", on whichever map is up, in the colour Overlay.RollFigureColour gives:
+    /// in the remnant's block of text, on the line below the socket count where one is drawn, in its place where not. See
+    /// PlaceRemnantLabels for where the block goes. The remnants Overlay.ShowsRollFigures picks for the
     /// figure beside the button, so the map and the world never disagree about which remnants have one. See
     /// Overlay.RollFigureText and RerollDisplaySettings.RollFiguresOnMinimap.
     ///
@@ -424,11 +694,6 @@ internal static class Minimap
     {
         if (targets == null || !Showing(gc))
             return;
-
-        using var clip = graphics.MapSurfaceClip();
-
-        var back = Color.FromArgb(170, 0, 0, 0);
-        var counting = settings.Display.Remnants.Rerolls.DrawSocketCountOnMinimap;
 
         foreach (var target in targets)
         {
@@ -446,28 +711,120 @@ internal static class Minimap
             if (at == Vector2.Zero)
                 continue;
 
-            var text = Overlay.RollFigureText(said);
-            var colour = Overlay.RollFigureColour(settings, target.Grid);
-            var size = graphics.MeasureText(text);
-
-            // Under the remnant's map icon, a line lower when its socket count is drawn there - SocketCounts skips the
-            // same remnants this does, so the test matches it.
-            var countLine = counting && target.Sockets > 0
-                ? graphics.MeasureText(target.Sockets.ToString(System.Globalization.CultureInfo.InvariantCulture)).Y
-                : 0f;
-            var corner = new Vector2(at.X - size.X / 2f, at.Y + SocketCountBelowPx + countLine);
-
-            graphics.DrawBox(new ExileCore2.Shared.RectangleF(corner.X - SocketCountPaddingPx, corner.Y,
-                size.X + 2f * SocketCountPaddingPx, size.Y), back);
-            graphics.DrawText(text, corner, colour);
+            QueueLineUnderRemnant(graphics, target, at, Overlay.RollFigureText(said),
+                Overlay.RollFigureColour(settings, target.Grid));
         }
     }
 
-    /// <summary>How far under a remnant's place on the map its socket count is written, in pixels. Chosen.</summary>
-    private const float SocketCountBelowPx = 8f;
+    /// <summary>
+    /// The runes Highlight Opulent on minimap and Highlight Power on minimap ask for, named beside each remnant
+    /// propagating one on whichever map is up, in its block of text on the line below the socket count and reroll
+    /// figure, in the highlighted rune colour. See PlaceRemnantLabels for where the block goes.
+    /// Both on one line, "Opulent, Power", when a remnant propagates both. Remnants not yet spent, on every dig site in
+    /// the scan; which of them propagate a rune is RemnantPropagatesRune. See
+    /// PropagationDisplaySettings.HighlightOpulentOnMinimap.
+    /// </summary>
+    public static void HighlightedRunes(Graphics graphics, GameController gc, AutoExpeditionSettings settings,
+        List<Target> targets)
+    {
+        if (targets == null || !Showing(gc))
+            return;
 
-    /// <summary>How far the socket count's background reaches past the number on the left and right, in pixels. Chosen.</summary>
-    private const float SocketCountPaddingPx = 2f;
+        var propagation = settings.Display.Remnants.Propagation;
+        var opulent = propagation.HighlightOpulentOnMinimap.Value;
+        var power = propagation.HighlightPowerOnMinimap.Value;
+
+        if (!opulent && !power)
+            return;
+
+        var plannedOnly = propagation.HighlightPlannedRunesOnly.Value;
+        var colour = (Color)propagation.HighlightedRuneColour;
+
+        foreach (var target in targets)
+        {
+            if (target.Kind != TargetKind.Remnant || target.Spent)
+                continue;
+
+            var propagatesOpulent = opulent && RemnantPropagatesRune(target, OpulentRuneId, plannedOnly);
+            var propagatesPower = power && RemnantPropagatesRune(target, PowerRuneId, plannedOnly);
+
+            if (!propagatesOpulent && !propagatesPower)
+                continue;
+
+            var at = Safe.Read(() => graphics.GridToMap(target.Grid, target.Grid), Vector2.Zero);
+
+            if (at == Vector2.Zero)
+                continue;
+
+            var text = propagatesOpulent && propagatesPower
+                ? RuneInfo.Called(OpulentRuneId) + ", " + RuneInfo.Called(PowerRuneId)
+                : RuneInfo.Called(propagatesOpulent ? OpulentRuneId : PowerRuneId);
+
+            QueueLineUnderRemnant(graphics, target, at, text, colour);
+        }
+    }
+
+    /// <summary>
+    /// Whether a remnant propagates a rune, by id: whether a combination puts it in one of the remnant's propagating
+    /// slots, the ones the game borders in yellow. A rune only in an ordinary slot does not count. With plannedOnly, the
+    /// combination the plan takes there, and false at a remnant the plan does not take (Options.Solved). Without, any of
+    /// the remnant's combinations. The rune already in the ground needs no test of its own: every combination holds it,
+    /// so it is in each one's propagating runes when its slot propagates. False while the propagating slots are unread,
+    /// since Reward.Carrying is then empty. See HighlightedRunes.
+    /// </summary>
+    private static bool RemnantPropagatesRune(Target target, string id, bool plannedOnly)
+    {
+        // Read once: the scan replaces the list whole when it re-prices a remnant, and Solved's index is into the list
+        // it read, so the bound is checked against this one.
+        var rewards = target.Rewards;
+
+        if (rewards == null)
+            return false;
+
+        if (plannedOnly)
+        {
+            var taken = Options.Solved(target);
+
+            return taken >= 0 && taken < rewards.Count && RewardPropagatesRune(rewards[taken], id);
+        }
+
+        foreach (var reward in rewards)
+        {
+            if (RewardPropagatesRune(reward, id))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a combination puts a rune in one of its remnant's propagating slots, by id. See Reward.Carrying, which is
+    /// Propagation.IdsOfSlots of the combination's slots and the remnant's propagating slots.
+    /// </summary>
+    private static bool RewardPropagatesRune(Reward reward, string id)
+    {
+        foreach (var carried in reward?.Carrying ?? [])
+        {
+            if (string.Equals(carried, id, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The ids of the runes HighlightedRunes can pick out, spelt as Runes.Tier and Planner spell them and as the weight
+    /// table keys them after "rune:", and compared ignoring case as those are.
+    /// </summary>
+    private const string OpulentRuneId = "opulent";
+
+    private const string PowerRuneId = "power";
+
+    /// <summary>How far under a remnant's place on the map the first line of text under it goes, in pixels. Chosen.</summary>
+    private const float TextClearOfIconPx = 8f;
+
+    /// <summary>How far the background of a line under a remnant reaches past the text on the left and right, in pixels. Chosen.</summary>
+    private const float TextPaddingPx = 2f;
 
     /// <summary>
     /// A line from the player to the remnant worth rolling, on whichever map is up.

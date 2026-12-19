@@ -363,6 +363,10 @@ internal static class Overlay
         // **Each remnant's socket count on the map, over the reward and reroll lines**, which are all drawn by now: a
         // line through a number made it hard to read. Every remnant in the scan, not only the site stood in: on a map
         // with two expeditions the other site's remnants had no count. See Minimap.SocketCounts.
+        // The three below queue their lines in this order, one block per remnant, and Minimap.DrawRemnantLines draws the
+        // blocks clear of each other after them. See Minimap.StartRemnantLines.
+        Minimap.StartRemnantLines();
+
         if (settings.Display.DrawOnMinimap && settings.Display.Remnants.Rerolls.DrawSocketCountOnMinimap)
             using (Spent.On("Minimap.SocketCounts"))
                 Minimap.SocketCounts(graphics, gc, settings, scan.Targets);
@@ -371,6 +375,18 @@ internal static class Overlay
         if (settings.Display.DrawOnMinimap && settings.Display.Remnants.Rerolls.RollFiguresOnMinimap)
             using (Spent.On("Minimap.RollFigures"))
                 Minimap.RollFigures(graphics, gc, settings, scan, targets);
+
+        // Opulent and Power picked out on the map, every remnant in the scan as the socket count is. See
+        // Minimap.HighlightedRunes.
+        if (settings.Display.DrawOnMinimap && (settings.Display.Remnants.Propagation.HighlightOpulentOnMinimap ||
+                                               settings.Display.Remnants.Propagation.HighlightPowerOnMinimap))
+            using (Spent.On("Minimap.HighlightedRunes"))
+                Minimap.HighlightedRunes(graphics, gc, settings, scan.Targets);
+
+        // What the three queued, each remnant's block put on a side of its icon where it covers no other text or icon,
+        // or under it with Avoid overlapping minimap text off. See Minimap.PlaceRemnantLabels.
+        using (Spent.On("Minimap.RemnantLines"))
+            Minimap.DrawRemnantLines(graphics, settings);
 
         // Outside that switch on purpose: it has nothing to do with wanting a line towards loot.
         using (Spent.On("Baited"))

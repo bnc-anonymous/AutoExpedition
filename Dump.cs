@@ -445,6 +445,16 @@ internal static class Dump
                      $"({(washed.Large ? "large map" : "small minimap")}) - {Minimap.Maps(gc)}" +
                      (washed.First is { Length: > 0 } ? $"; {washed.First}" : ""));
 
+        // Where the text beside each remnant on the map went, and whether any still covers other text. See
+        // Minimap.PlaceRemnantLabels.
+        var remnantLabels = Minimap.LastRemnantLabels;
+
+        b.AppendLine($"  text beside remnants on the map, last drawn " +
+                     $"(Avoid overlapping minimap text {(remnantLabels.AvoidOverlap ? "on" : "off")}): " +
+                     $"{remnantLabels.Blocks} blocks - " +
+                     $"{remnantLabels.Below} below, {remnantLabels.Above} above, {remnantLabels.Right} right, " +
+                     $"{remnantLabels.Left} left; {remnantLabels.Covering} still covering text or an icon");
+
         b.AppendLine($"  what the scan holds: {(said.Count == 0 ? "nothing" : string.Join(", ", said))}");
 
         // Each one named, because the counts say how many and the question is usually about one.
