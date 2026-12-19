@@ -89,6 +89,9 @@ public class TabletModifierRow
     }
     public bool Seen { get; set; }
 
+    /// <summary>The id of the "Map has # additional random Modifier" row. See Defaults.</summary>
+    internal const string AdditionalRandomModifierId = "TowerMapAdditionalModifier";
+
     /// <summary>
     /// The rows a new settings file starts with, and what Restore default rows goes back to: every Expedition Tablet
     /// modifier read off tablets up to 2026-10-09, with the choices the author's own table held then - weights,
@@ -99,12 +102,14 @@ public class TabletModifierRow
     /// game writes them (see KnownTexts), the trade stats from fetched listings and the site's stat list (see
     /// KnownTradeStats). The short names of the searched rows were chosen for the hover table's columns.
     ///
-    /// The additional random map modifier is searched at its exact value and ignores the other modifiers' ranges below
-    /// 2: a 1 is rerolled with a Divine Orb hoping for 2, so below 2 the other modifiers' values do not matter.
+    /// The additional random map modifier is searched at its exact value. Until the 1.0 client it also ignored the other
+    /// modifiers' ranges below 2, because it rolled 1 to 2 and a 1 was rerolled with a Divine Orb hoping for 2. On the
+    /// 1.0 client it rolls 1 only, which made every tablet carrying it search its other modifiers without values, so it
+    /// ignores nothing now. See ClearIgnoreOtherModRangesOnRandomModifier for where the range was read.
     /// </summary>
     public static List<TabletModifierRow> Defaults() => WithGameText(
     [
-        new() { Id = "TowerMapAdditionalModifier", Affix = "Suffix", Text = "Map has # additional random Modifier", Weight = 102, Search = true, TradeStat = "explicit.stat_588512487", ValueSteps = "exact", IgnoreOtherModRangesBelow = 2, ShortName = "random modifiers" },
+        new() { Id = AdditionalRandomModifierId, Affix = "Suffix", Text = "Map has # additional random Modifier", Weight = 102, Search = true, TradeStat = "explicit.stat_588512487", ValueSteps = "exact", ShortName = "random modifiers" },
         new() { Id = "TowerExpeditionChanceForVerisiumRemnant", Affix = "Suffix", Text = "Expeditions have +#% Surpassing chance to contain an additional Verisium Remnant", Weight = 101, Search = true, TradeStat = "explicit.stat_3653794255", ShortName = "additional remnant" },
         new() { Id = "TowerExpedition2RunicModPassoverChance", Affix = "Suffix", Text = "Verisium Remnants have +#% chance to add an additional Runic Modifier in Map", Weight = 100, Search = true, TradeStat = "explicit.stat_3871299443", ShortName = "runic modifiers" },
         new() { Id = "TowerMonsterEffectiveness", Affix = "Prefix", Text = "Monsters have #% increased Effectiveness", Weight = 51, Search = true, TradeStat = "explicit.stat_2065500219", ShortName = "effectiveness" },
@@ -1080,12 +1085,17 @@ public class TabletRerollingSettings
     }
 
     /// <summary>
-    /// The additional random map modifier's row searched at its exact value and marked as rerolled by a Divine Orb below
-    /// 2, on a table saved before rows had their own slack. Migration 24.
+    /// The additional random map modifier's row searched at its exact value, with the default row's Ignore other mod
+    /// ranges below, on a table saved before rows had their own slack. Migration 24.
+    ///
+    /// It found that row as the one default with Ignore other mod ranges below set, and set it to the default's 2. That
+    /// default is 0 since the 1.0 client, so the row is found by its id; migration 38 clears the value on every table
+    /// anyway, so a file this old ends where it would have by running the two in turn.
     /// </summary>
     internal string SetRandomModifierRule()
     {
-        var fresh = TabletModifierRow.Defaults().First(r => r.IgnoreOtherModRangesBelow > 0);
+        var fresh = TabletModifierRow.Defaults().First(r =>
+            string.Equals(r.Id, TabletModifierRow.AdditionalRandomModifierId, StringComparison.OrdinalIgnoreCase));
         var changed = 0;
 
         foreach (var row in Modifiers.Where(r => string.Equals(r.Id, fresh.Id, StringComparison.OrdinalIgnoreCase)))
@@ -1095,7 +1105,37 @@ public class TabletRerollingSettings
             changed++;
         }
 
-        return changed == 0 ? "" : "searched the additional random map modifier at its exact value, other modifiers without values below 2";
+        return changed == 0 ? "" : "searched the additional random map modifier at its exact value";
+    }
+
+    /// <summary>
+    /// Ignore other mod ranges below set to nought on the additional random map modifier's row, whatever the table held.
+    /// The shipped 2 assumed the 1 to 2 range it rolled before the 1.0 client, so every tablet carrying it now fell
+    /// under 2 and had its other modifiers searched without values, matching tablets with worse rolls and pricing it
+    /// low. Changed on every table rather than only where 2 was left, so a value chosen for the old range goes too.
+    /// Migration 38.
+    ///
+    /// The range as the trade site gave it on 2026-12-19, league Conquerors of Wraeclast: listings show the modifier,
+    /// "of Undertaking" tier S1, with magnitudes min 1 max 1 and the text "Map has 1 additional random Modifier"; of
+    /// about 3,480 tablets listed carrying explicit.stat_588512487, none matched a minimum of 2. Before the 1.0 client
+    /// the tablet logs read it at 1 82 times and at 2 90 times.
+    /// </summary>
+    internal string ClearIgnoreOtherModRangesOnRandomModifier()
+    {
+        var cleared = new List<int>();
+
+        foreach (var row in Modifiers.Where(r =>
+                     string.Equals(r.Id, TabletModifierRow.AdditionalRandomModifierId, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (row.IgnoreOtherModRangesBelow != 0)
+                cleared.Add(row.IgnoreOtherModRangesBelow);
+
+            row.IgnoreOtherModRangesBelow = 0;
+        }
+
+        return cleared.Count == 0
+            ? ""
+            : $"the additional random map modifier no longer ignores other modifiers' ranges (was below {string.Join(", ", cleared)})";
     }
 
     /// <summary>

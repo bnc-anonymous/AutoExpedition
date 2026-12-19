@@ -51,7 +51,7 @@ namespace AutoExpedition;
 internal static class Migrated
 {
     /// <summary>Raise this and add a case below whenever a shipped value must reach saved files.</summary>
-    public const int Current = 37;
+    public const int Current = 38;
 
     /// <summary>
     /// The weights whose number the plan actually took from the settings file, and the table row
@@ -465,6 +465,13 @@ internal static class Migrated
         // See PriceSettingsCarried.
         if (was < 37 && settings != null)
             said.AddRange(PriceSettingsCarried(saved, settings, was, lineAbove));
+
+        // **38 - the additional random map modifier ignores no other modifier's range**, on every table whatever it held:
+        // the 2 it shipped with assumed a 1 to 2 roll the 1.0 client no longer has. See
+        // TabletRerollingSettings.ClearIgnoreOtherModRangesOnRandomModifier.
+        if (was < 38 && settings?.TabletRerolling is { } rerolling38 &&
+            rerolling38.ClearIgnoreOtherModRangesOnRandomModifier() is { Length: > 0 } cleared38)
+            said.Add(cleared38);
 
         settings.ConfigVersion = Current;
 
