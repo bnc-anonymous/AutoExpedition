@@ -341,7 +341,10 @@ internal static partial class Tablets
     internal static int SingleDigitOf(Element element) =>
         TextsUnder(element) is [var only] && only.Length == 1 && char.IsDigit(only[0]) && only[0] != '0' ? only[0] - '0' : 0;
 
-    /// <summary>Every non-empty text an element and its descendants carry, a few levels down.</summary>
+    /// <summary>
+    /// Every non-empty text an element and its descendants carry, a few levels down, leaving out any that is not printable
+    /// ASCII throughout. See IsPrintableAscii.
+    /// </summary>
     private static List<string> TextsUnder(Element element)
     {
         var texts = new List<string>();
@@ -353,8 +356,8 @@ internal static partial class Tablets
         {
             var (at, depth) = stack.Pop();
 
-            if (Safe.Read(at, static e => e.Text, "") is { Length: > 0 } text)
-                texts.Add(text.Trim());
+            if (Safe.Read(at, static e => e.Text, "")?.Trim() is { Length: > 0 } text && IsPrintableAscii(text))
+                texts.Add(text);
 
             if (depth < 4)
                 foreach (var child in Safe.Read(at, static e => e.Children, null) ?? [])
@@ -362,6 +365,28 @@ internal static partial class Tablets
         }
 
         return texts;
+    }
+
+    /// <summary>
+    /// Whether a text read off an element is printable ASCII throughout. Everything TextsUnder is asked for is: a sub-tab's
+    /// digit, the Expedition Tablets icon's count, the Tablets page button's name.
+    ///
+    /// **On the 1.0 client ExileCore2's Element.Text reads some elements' text as the bytes of a pointer**: U+EAB8 U+C26E
+    /// U+7FF6 is B8 EA 6E C2 F6 7F, the low bytes of an address 0x7FF6C26EEAB8, in the range of the client's code. It sat
+    /// beside the digit on numbered sub-tabs 4 and 5, so they read two texts each: SingleDigitElements found digits 1, 2, 3
+    /// and 6, NumberedSubTabs none, and a run clicked the Tablets page and waited for sub-tabs it could not see (dump
+    /// 2026-12-20 00:44:30). The same
+    /// sub-tabs read their digit alone the night before (dump 2026-12-19 23:55:13), so it comes and goes.
+    /// </summary>
+    private static bool IsPrintableAscii(string text)
+    {
+        foreach (var c in text)
+        {
+            if (c < ' ' || c > '~')
+                return false;
+        }
+
+        return true;
     }
 
     /// <summary>
