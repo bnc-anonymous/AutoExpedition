@@ -606,15 +606,16 @@ internal static partial class Tablets
 
 
     /// <summary>
-    /// The currency right-clicked for use, as the tablet action it is, from IngameUi.Cursor's action string, each read
-    /// off the cursor in an F6 dump (2026-10-09): "transmute_to_magic" Transmutation, "add_mod_to_magic" Augmentation,
-    /// "transmute_to_rare" Alchemy, "upgrade_magic_to_rare" Regal, "add_mod_to_rare" Exalt.
+    /// The currency right-clicked for use, as the tablet action it is, from the game's id for the cursor's action (see
+    /// CursorActionId), each read off the cursor in an F6 dump (2026-10-09): "transmute_to_magic" Transmutation,
+    /// "add_mod_to_magic" Augmentation, "transmute_to_rare" Alchemy, "upgrade_magic_to_rare" Regal, "add_mod_to_rare"
+    /// Exalt.
     ///
     /// **Not the Cursor1 inventory, which was the first source tried.** A right-clicked currency stays where it is and
     /// the cursor changes mode, so Cursor1 read empty. Cursor.Action read 264 and 261, outside ExileCore2's
     /// MouseActionType, so the string is the field to trust.
     /// </summary>
-    internal static TabletAction HeldOnCursor(GameController gc) => CursorAction(gc) switch
+    internal static TabletAction HeldOnCursor(GameController gc) => CursorActionId(gc) switch
     {
         "transmute_to_magic" => TabletAction.Transmutation,
         "add_mod_to_magic" => TabletAction.Augmentation,
@@ -665,9 +666,89 @@ internal static partial class Tablets
 
     private static bool IsCurrencyMetadata(string metadata) => metadata.StartsWith("Metadata/Items/Currency/", StringComparison.Ordinal);
 
-    /// <summary>IngameUi.Cursor's action string, or blank.</summary>
+    /// <summary>
+    /// IngameUi.Cursor's action string as ExileCore2 reads it, or blank with nothing on the cursor. On the old client
+    /// this was the action's id; on the 1.0 client it is a sound file, and the id is the action sound. See CursorActionId.
+    /// </summary>
     private static string CursorAction(GameController gc) =>
         Safe.Read(gc, static g => g.IngameState.IngameUi.Cursor?.ActionString, "") ?? "";
+
+    /// <summary>IngameUi.Cursor's action sound as ExileCore2 reads it, or blank. See CursorActionId.</summary>
+    private static string CursorActionSound(GameController gc) =>
+        Safe.Read(gc, static g => g.IngameState.IngameUi.Cursor?.ActionSound, "") ?? "";
+
+    /// <summary>
+    /// The game's id for the currency action on the cursor - "upgrade_magic_to_rare" for a Regal Orb - or blank with
+    /// none held or none recognised: CursorActionIdOfText of the action sound, else of the action string.
+    ///
+    /// **ExileCore2's action string and action sound swapped on the 1.0 client.** On the old client the action string
+    /// was the id (2026-10-09) and the action sound was empty (CraftUntilHighlighted, 2026-10-27). On the 1.0 client the
+    /// action sound is the id and the action string the sound file, with Action UseItem (dumps 2026-12-19 23:55:13 and
+    /// 2026-12-20 00:01:40 and 00:01:54):
+    /// - Regal Orb: string ".../OrbUse_Regal_UpgradeMagicToRare.ogg2d";
+    /// - Chaos Orb: string ".../OrbUse_Chaos_RerollRare.ogg2d", sound "reroll";
+    /// - Exalted Orb: string ".../OrbUse_Exalted_AddModToRare.ogg2d", sound "add_mod_to_rare".
+    /// Reading the string alone read every orb as none: a crafting run right-clicked the Regal stack, saw nothing held,
+    /// and stopped after one retry. The sound is read first, as it holds the id exactly; the string is the old client's
+    /// source and, failing that, a path naming the action.
+    /// </summary>
+    internal static string CursorActionId(GameController gc) =>
+        CursorActionIdOfText(CursorActionSound(gc)) is { Length: > 0 } fromSound
+            ? fromSound
+            : CursorActionIdOfText(CursorAction(gc));
+
+    /// <summary>
+    /// The cursor action id a text names, or blank: the id itself, or a sound file path with the id as one of its words
+    /// written without underscores - "OrbUse_Regal_UpgradeMagicToRare" holds "UpgradeMagicToRare", which is
+    /// "upgrade_magic_to_rare". Not every path does: the Chaos Orb's ends "RerollRare" where its id is "reroll", so
+    /// the id is read from the action sound first (see CursorActionId). A word must equal the id rather than contain
+    /// it, so "RerollRare" does not read as "reroll" and a Divine Orb's path cannot either.
+    /// </summary>
+    internal static string CursorActionIdOfText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return "";
+
+        foreach (var (id, _) in CursorActionIds)
+        {
+            if (string.Equals(text, id, StringComparison.Ordinal))
+                return id;
+        }
+
+        // Word by word, a word being a run of letters and digits. Spans rather than Split: this is asked every frame while
+        // an orb is on the cursor.
+        for (var start = 0; start < text.Length;)
+        {
+            while (start < text.Length && !char.IsLetterOrDigit(text[start]))
+                start++;
+
+            var end = start;
+
+            while (end < text.Length && char.IsLetterOrDigit(text[end]))
+                end++;
+
+            var word = text.AsSpan(start, end - start);
+
+            foreach (var (id, letters) in CursorActionIds)
+            {
+                if (word.Length > 0 && word.Equals(letters, StringComparison.OrdinalIgnoreCase))
+                    return id;
+            }
+
+            start = end;
+        }
+
+        return "";
+    }
+
+    /// <summary>
+    /// Every cursor action id the plugin knows, each with its letters alone, for CursorActionIdOfText. "reroll" is the
+    /// Chaos Orb's, read on the old client (2026-10-20 23:15:38); the rest are listed at HeldOnCursor.
+    /// </summary>
+    private static readonly (string Id, string Letters)[] CursorActionIds =
+        new[] { "transmute_to_magic", "add_mod_to_magic", "transmute_to_rare", "upgrade_magic_to_rare", "add_mod_to_rare", "reroll" }
+            .Select(static id => (id, id.Replace("_", "", StringComparison.Ordinal)))
+            .ToArray();
 
     /// <summary>
     /// The currency a tablet takes next. Unique and unreadable tablets take none. See the class summary for the order.
@@ -1453,7 +1534,8 @@ internal static partial class Tablets
         b.AppendLine($"  {TabletsTotalSaid(gc)}");
         b.AppendLine($"  {VisibleStashListSaid(gc)}");
         b.Append(VisibleStashServerSaid(gc, seen));
-        b.AppendLine($"  cursor action: \"{CursorAction(gc)}\" - read as {HeldOnCursor(gc)}; item held: {Safe.Read(ItemHeldOnCursor(gc), static e => e.Metadata, null) ?? "none"}");
+        b.AppendLine($"  cursor action: string \"{CursorAction(gc)}\", sound \"{CursorActionSound(gc)}\" - " +
+                     $"id \"{CursorActionId(gc)}\", read as {HeldOnCursor(gc)}; item held: {Safe.Read(ItemHeldOnCursor(gc), static e => e.Metadata, null) ?? "none"}");
         b.AppendLine(CursorElement(gc));
 
         var mouse = ImGui.GetMousePos();

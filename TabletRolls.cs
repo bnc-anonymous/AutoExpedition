@@ -359,7 +359,9 @@ internal static partial class Tablets
             return;
         }
 
-        var action = CursorAction(gc);
+        // The action's id where it is one this plugin knows, else the action string as read, so a currency it does not
+        // name still counts as held. See CursorActionId.
+        var action = CursorActionId(gc) is { Length: > 0 } known ? known : CursorAction(gc);
         var held = action.Length > 0 ? action : _cursorActionBefore;
         var seenNow = new HashSet<string>(StringComparer.Ordinal);
 
@@ -424,8 +426,12 @@ internal static partial class Tablets
         _cursorActionBefore = action;
     }
 
-    /// <summary>A cursor action as the crafting run names its currency, or "by hand: " and the game's string for one it does not name.</summary>
-    private static string CurrencyOfCursorAction(string action) => action switch
+    /// <summary>
+    /// A cursor action string as the crafting run names its currency, or "by hand: " and the game's string for one it does
+    /// not name. Recognised by CursorActionIdOfText, so the 1.0 client's sound file paths name their orb as the old
+    /// client's ids did.
+    /// </summary>
+    private static string CurrencyOfCursorAction(string action) => CursorActionIdOfText(action) switch
     {
         "transmute_to_magic" => "Transmutation",
         "add_mod_to_magic" => "Augmentation",
