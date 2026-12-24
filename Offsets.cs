@@ -258,16 +258,20 @@ internal static class Offsets
     // The grid the A* at `0x1421731A0` searches. Layout from the route builder at `0x1422FBD3E` and the
     // A* at `0x14217353A`: width and height as words at +0 and +2, its origin tile at +4 and +6, the
     // connectivity masks at +8. SetPlacement reads the two offsets below at `0x1419D539B`. All
-    // unchanged in the 1.0 client.
+    // unchanged in the 1.0 client. Of the two, the patch of 2026-12-23 moved ExpeditionRouting.
 
     /// <summary>
-    /// ClientExpedition + this is the object the routing grid hangs off.
+    /// ClientExpedition + this is the object the routing grid hangs off. Read at `0x1419EF4CB` in
+    /// SetPlacement in the client of 2026-12-23; 0x1A8 before it.
+    ///
+    /// To find it by hand: the ClientExpedition constructor stores it at `0x1419EE415`, taking it from the
+    /// session's object list as the entry whose word at +8 is 0x86A.
     ///
     /// **The grid is sized to the encounter, not to the map**, which is why it carries an origin
     /// tile at all: one Grand site read 121 x 121 coarse cells on a map 2300 grid across. Anything
     /// that checks it by comparing its dimensions with the area's is wrong.
     /// </summary>
-    public const int ExpeditionRouting = 0x1A8;
+    public const int ExpeditionRouting = 0x228;
 
     /// <summary>And that object + this is the grid.</summary>
     public const int RoutingGrid = 0x38;
@@ -298,12 +302,12 @@ internal static class Offsets
     public const ushort NoPlacementTag = 0x970C;
 
     /// <summary>
-    /// The static type descriptor the resolver loads at `0x141997A6D` to find the volume component,
+    /// The static type descriptor the resolver loads at `0x1419B279D` to find the volume component,
     /// relative to the image base: add Memory.AddressOfProcess, since the client is relocated and a
     /// file address matches nothing at all. 0x34D2E80 before the 28 September 2026 update, and
-    /// 0x34D4AF0 from then until the 1.0 client.
+    /// 0x34D4AF0 from then until the 1.0 client, and 0x3A711D0 until the patch of 2026-12-23.
     /// </summary>
-    public const long VolumeDescriptor = 0x143A711D0 - 0x140000000;
+    public const long VolumeDescriptor = 0x143A9D1AC - 0x140000000;
 
 
     // ---- guards ------------------------------------------------------------------------------------
